@@ -207,6 +207,45 @@ def test_music_cart_modal_supports_add_remove_and_checkout(browser_page, live_se
     browser_page.wait_for_function("document.getElementById('floating-cart-button').classList.contains('is-hidden')")
 
 
+def test_music_cart_survives_safari_request_and_analytics_errors(browser_page, live_server) -> None:
+    """Safari should use its compatible cart transport and ignore optional analytics failures."""
+    browser_page.goto(_route_url(live_server, "main_site:music"), wait_until="load")
+    browser_page.wait_for_selector("article#music.active")
+
+    dialogs: list[str] = []
+
+    def dismiss_dialog(dialog) -> None:
+        dialogs.append(dialog.message)
+        dialog.dismiss()
+
+    browser_page.on("dialog", dismiss_dialog)
+    browser_page.evaluate(
+        """
+        document.body.classList.add("is-safari-browser");
+        window.fetch = function () {
+            throw new SyntaxError("The string did not match the expected pattern.");
+        };
+        window.siteAnalytics = {
+            track: function () {
+                throw new SyntaxError("The string did not match the expected pattern.");
+            }
+        };
+        """
+    )
+
+    browser_page.locator(".music-buy-trigger").first.click()
+
+    cart_modal = browser_page.locator("#music-cart-modal")
+    cart_modal.wait_for()
+    assert cart_modal.get_attribute("aria-hidden") == "false"
+    assert browser_page.locator("[data-cart-count]").first.inner_text().strip() == "1"
+    assert browser_page.locator(".music-cart-item").count() == 1
+
+    browser_page.locator(".music-cart-remove").click()
+    browser_page.wait_for_function("document.querySelectorAll('.music-cart-item').length === 0")
+    assert dialogs == []
+
+
 def test_music_purchase_path_reaches_checkout_and_cart_persists(browser_page, live_server) -> None:
     """Adding a track from the music page should reach checkout and keep the cart intact on return."""
     browser_page.goto(_route_url(live_server, "main_site:music"), wait_until="load")

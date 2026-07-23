@@ -43,13 +43,17 @@
             return;
         }
 
-        window.siteAnalytics.track("Add to Cart", {
-            props: {
-                slug: button.getAttribute("data-cart-item-slug") || "",
-                title: button.getAttribute("data-cart-item-title") || "",
-                price_gbp: button.getAttribute("data-cart-item-price") || ""
-            }
-        });
+        try {
+            window.siteAnalytics.track("Add to Cart", {
+                props: {
+                    slug: button.getAttribute("data-cart-item-slug") || "",
+                    title: button.getAttribute("data-cart-item-title") || "",
+                    price_gbp: button.getAttribute("data-cart-item-price") || ""
+                }
+            });
+        } catch (error) {
+            // Optional analytics must never interrupt a successful cart action.
+        }
     }
 
     function getCsrfToken() {
@@ -153,24 +157,79 @@
         }
     }
 
-    function postJson(url) {
+    function createCartError(payload, fallbackMessage) {
+        var error = new Error(payload && payload.message ? payload.message : fallbackMessage);
+        error.payload = payload || null;
+        return error;
+    }
+
+    function postJsonWithFetch(url, csrfToken) {
         return fetch(url, {
             method: "POST",
             headers: {
-                "X-CSRFToken": getCsrfToken(),
+                "X-CSRFToken": csrfToken,
                 "X-Requested-With": "XMLHttpRequest"
             },
             credentials: "same-origin"
         }).then(function (response) {
             return response.json().then(function (payload) {
                 if (!response.ok) {
-                    var error = new Error(payload.message || "Cart request failed");
-                    error.payload = payload;
-                    throw error;
+                    throw createCartError(payload, "Cart request failed");
                 }
                 return payload;
             });
         });
+    }
+
+    function postJsonWithXhr(url, csrfToken) {
+        return new Promise(function (resolve, reject) {
+            var request = new XMLHttpRequest();
+
+            try {
+                request.open("POST", url, true);
+                request.setRequestHeader("X-CSRFToken", csrfToken);
+                request.setRequestHeader("X-Requested-With", "XMLHttpRequest");
+            } catch (error) {
+                reject(error);
+                return;
+            }
+
+            request.onload = function () {
+                var payload;
+
+                try {
+                    payload = JSON.parse(request.responseText || "{}");
+                } catch (error) {
+                    reject(new Error("Cart returned an invalid response."));
+                    return;
+                }
+
+                if (request.status < 200 || request.status >= 300) {
+                    reject(createCartError(payload, "Cart request failed"));
+                    return;
+                }
+
+                resolve(payload);
+            };
+            request.onerror = function () {
+                reject(new Error("Cart request failed"));
+            };
+            request.onabort = function () {
+                reject(new Error("Cart request was canceled"));
+            };
+            request.send();
+        });
+    }
+
+    function postJson(url) {
+        var csrfToken = getCsrfToken();
+        var useSafariTransport = document.body.classList.contains("is-safari-browser");
+
+        if (useSafariTransport) {
+            return postJsonWithXhr(url, csrfToken);
+        }
+
+        return postJsonWithFetch(url, csrfToken);
     }
 
     function addButtonToCart(button, url) {
