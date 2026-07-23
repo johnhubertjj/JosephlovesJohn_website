@@ -65,6 +65,21 @@ def test_homepage_smoke_renders_layout_navigation_and_social_links(client) -> No
     assert '"@type":"Person"' in body
 
 
+def test_homepage_renders_facebook_domain_verification_in_head(client) -> None:
+    """Meta's domain verification tag must remain in the homepage head."""
+    response = client.get(reverse("main_site:main"))
+    body = response.content.decode()
+    head = body.split("</head>", maxsplit=1)[0]
+    verification_tag = (
+        '<meta name="facebook-domain-verification" '
+        'content="pzr1yd4eirrzddgqm1m947kexi45p3s" />'
+    )
+
+    assert response.status_code == 200
+    assert verification_tag in head
+    assert body.count(verification_tag) == 1
+
+
 def test_intro_page_smoke_renders_signup_and_mastering_cta(client) -> None:
     """The intro route should expose the delayed signup form gate without the homepage top navigation."""
     response = client.get(reverse("main_site:intro"))
