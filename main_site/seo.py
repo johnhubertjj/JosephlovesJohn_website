@@ -35,6 +35,14 @@ SITE_SEO = {
         ),
         "canonical_route": "main_site:music",
     },
+    "merch": {
+        "title": "Merch | JosephlovesJohn T-shirts and Wearables",
+        "description": (
+            "Browse JosephlovesJohn merch, including the Vidar T-shirt and Buddlea unisex sweatshirt, "
+            "with product options and checkout hosted by Fourthwall."
+        ),
+        "canonical_route": "main_site:merch",
+    },
     "art": {
         "title": "Artwork and Gig Photos | JosephlovesJohn",
         "description": (
@@ -52,7 +60,7 @@ SITE_SEO = {
 
 LEGAL_PAGE_SEO = {
     "privacy": {
-        "description": "Read the JosephlovesJohn privacy policy covering accounts, orders, payments, and enquiries.",
+        "description": "Read the JosephlovesJohn privacy policy covering orders, payments, and enquiries.",
         "canonical_route": "main_site:privacy",
     },
     "cookies": {
@@ -62,11 +70,11 @@ LEGAL_PAGE_SEO = {
         "canonical_route": "main_site:cookies",
     },
     "terms": {
-        "description": "Review the JosephlovesJohn terms of sale for digital music downloads, payments, and accounts.",
+        "description": "Review the JosephlovesJohn terms of sale for music downloads, merch, and payments.",
         "canonical_route": "main_site:terms",
     },
     "refunds": {
-        "description": "Understand refund and cancellation information for JosephlovesJohn digital music downloads.",
+        "description": "Understand refund and cancellation information for JosephlovesJohn downloads and merch.",
         "canonical_route": "main_site:refunds",
     },
 }
@@ -93,6 +101,7 @@ def build_site_seo(
     canonical_url: str,
     header_social_links: Sequence[Mapping[str, str]],
     music_items: list[dict[str, object]],
+    merch_items: list[dict[str, object]] | None = None,
 ) -> dict[str, object]:
     """Return SEO metadata plus JSON-LD strings for a public site route."""
     config = SITE_SEO[section_key]
@@ -146,6 +155,38 @@ def build_site_seo(
                 "@context": "https://schema.org",
                 "@type": "ItemList",
                 "name": "JosephlovesJohn music downloads",
+                "itemListElement": item_list,
+            }
+        )
+
+    if section_key == "merch" and merch_items:
+        item_list = []
+        for index, item in enumerate(merch_items, start=1):
+            title = str(item.get("title") or "")
+            image_url = str(item.get("mockup_url") or item.get("mockup_image_path") or "")
+            product_data = {
+                "@type": "Product",
+                "name": title,
+                "brand": {"@type": "Brand", "name": "JosephlovesJohn"},
+                "description": str(item.get("description") or item.get("subtitle") or ""),
+                "image": absolute_site_url(image_url),
+            }
+            fourthwall_product_url = str(item.get("fourthwall_product_url") or "")
+            if fourthwall_product_url:
+                product_data["url"] = fourthwall_product_url
+            item_list.append(
+                {
+                    "@type": "ListItem",
+                    "position": index,
+                    "item": product_data,
+                }
+            )
+
+        structured_data.append(
+            {
+                "@context": "https://schema.org",
+                "@type": "ItemList",
+                "name": "JosephlovesJohn merch",
                 "itemListElement": item_list,
             }
         )

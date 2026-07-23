@@ -4,7 +4,7 @@ import pytest
 from django.urls import reverse
 from main_site import site_data
 from main_site.models import AlbumArt, GigPhoto, HeaderSocialLink, PrimaryNavItem
-from shop.models import Product
+from shop.models import MerchProduct, Product
 
 pytestmark = [pytest.mark.django_db, pytest.mark.smoke]
 
@@ -38,6 +38,16 @@ def test_homepage_smoke_renders_layout_navigation_and_social_links(client) -> No
 
     assert 'data-cookie-manage' in body
 
+    mastering_link = 'data-mastering-link="true"'
+    shop_link = (
+        '<a href="https://josephlovesjohn-shop.fourthwall.com/en-gbp" '
+        'data-shop-link="true">Shop</a>'
+    )
+    assert shop_link in body
+    assert body.index(mastering_link) < body.index(shop_link)
+    assert '<a href="#merch">Merch</a>' not in body
+    assert all(item["label"] != "Shop" for item in response.context["primary_nav_items"])
+
     for item in response.context["primary_nav_items"]:
         assert item["label"] in body
         assert f'href="{item["href"]}"' in body
@@ -56,13 +66,14 @@ def test_homepage_smoke_renders_layout_navigation_and_social_links(client) -> No
 
 
 def test_intro_page_smoke_renders_signup_and_mastering_cta(client) -> None:
-    """The intro route should expose the delayed signup form gate without the homepage mastering button."""
+    """The intro route should expose the delayed signup form gate without the homepage top navigation."""
     response = client.get(reverse("main_site:intro"))
     body = response.content.decode()
 
     assert response.status_code == 200
     assert 'id="top-nav"' not in body
     assert 'data-mastering-link="true"' not in body
+    assert 'data-shop-link="true"' not in body
     assert 'aria-label="Sign up for updates"' in body
     assert 'data-signup-root' in body
     assert 'data-kit-src="https://josephlovesjohn.kit.com/408ee57c19/index.js"' in body
@@ -71,15 +82,16 @@ def test_intro_page_smoke_renders_signup_and_mastering_cta(client) -> None:
     assert 'href="https://josephlovesjohn.kit.com/408ee57c19"' in body
 
 
-@pytest.mark.parametrize("route_name", ("main_site:music", "main_site:art", "main_site:contact"))
-def test_section_routes_do_not_render_homepage_mastering_button(client, route_name) -> None:
-    """The mastering top-nav button should only render on the main screen."""
+@pytest.mark.parametrize("route_name", ("main_site:music", "main_site:merch", "main_site:art", "main_site:contact"))
+def test_section_routes_do_not_render_homepage_top_navigation(client, route_name) -> None:
+    """The Mastering and Shop top navigation should only render on the main screen."""
     response = client.get(reverse(route_name))
     body = response.content.decode()
 
     assert response.status_code == 200
     assert 'id="top-nav"' not in body
     assert 'data-mastering-link="true"' not in body
+    assert 'data-shop-link="true"' not in body
 
 
 def test_music_page_smoke_renders_all_published_tracks_and_share_controls(client) -> None:
@@ -95,42 +107,72 @@ def test_music_page_smoke_renders_all_published_tracks_and_share_controls(client
     assert body.count("music-share-trigger") == len(expected_items)
     assert body.count("music-buy-trigger") == len(expected_items)
     assert body.count("music-player-frame") == len(expected_items)
-    assert 'data-music-auth-entry' in body
-    assert "Log in" in body
-    assert "Create account" in body
+    assert 'data-music-auth-entry' not in body
+    assert "/shop/login/" not in body
+    assert "/shop/register/" not in body
+    assert "/shop/account/" not in body
 
     for item in expected_items:
         assert item.title in body
         assert item.meta in body
 
 
-def test_non_music_routes_do_not_render_music_auth_entry(client) -> None:
-    """The top-left auth entry should stay hidden on non-music routes."""
-    home_response = client.get(reverse("main_site:main"))
-    intro_response = client.get(reverse("main_site:intro"))
+def test_merch_page_smoke_renders_seeded_sweatshirt_and_purchase_controls(client) -> None:
+    """The merch route should hand purchasing off to the configured Fourthwall page."""
+    fourthwall_url = "https://josephlovesjohn-shop.fourthwall.com/products/buddlea-sweatshirt"
+    for product in MerchProduct.objects.filter(is_published=True):
+        product.fourthwall_product_url = fourthwall_url
+        product.save(update_fields=["fourthwall_product_url"])
 
-    assert 'data-music-auth-entry' in home_response.content.decode()
-    assert 'data-music-auth-entry' in intro_response.content.decode()
-    assert 'aria-hidden="true"' in home_response.content.decode()
-    assert 'aria-hidden="true"' in intro_response.content.decode()
+    response = client.get(reverse("main_site:merch"))
+    body = response.content.decode()
+
+    expected_items = list(MerchProduct.objects.filter(is_published=True).order_by("sort_order", "id"))
+    expected_gallery_count = sum(len(product.gallery_images) for product in expected_items)
+
+    assert response.status_code == 200
+    assert len(response.context["merch_items"]) == len(expected_items)
+    assert "Buddlea Unisex Sweatshirt" in body
+    assert "buddlea-sweatshirt-front.jpg" in body
+    assert "Print-on-demand" not in body
+    assert body.count("merch-product") >= len(expected_items)
+    assert body.count("data-merch-gallery-thumb") == expected_gallery_count
+    assert body.count("data-merch-fourthwall-link") == len(expected_items)
+    assert fourthwall_url in body
+    assert "Choose size &amp; buy" in body
+    assert "Add to basket" not in body
+    assert "data-merch-size-select" not in body
+    assert "/shop/cart/add/merch/" not in body
 
 
-def test_music_page_shows_account_entry_for_signed_in_users(client, django_user_model) -> None:
-    """Signed-in listeners should see an account entry in the music-only top-left slot."""
-    user = django_user_model.objects.create_user(
-        username="collector",
-        email="collector@example.com",
-        password="secret123",
-    )
-    client.force_login(user)
+def test_merch_page_disables_purchase_when_fourthwall_link_is_missing(client) -> None:
+    """A product without a Fourthwall URL must not fall back to local checkout."""
+    for product in MerchProduct.objects.filter(is_published=True):
+        product.fourthwall_product_url = ""
+        product.save(update_fields=["fourthwall_product_url"])
 
-    response = client.get(reverse("main_site:music"))
+    response = client.get(reverse("main_site:merch"))
     body = response.content.decode()
 
     assert response.status_code == 200
-    assert 'data-music-auth-entry' in body
-    assert "Account" in body
-    assert "Create account" not in body
+    assert "Shop opening soon" in body
+    assert "data-merch-fourthwall-link" not in body
+    assert "/shop/cart/add/merch/" not in body
+
+
+def test_merch_page_renders_vidar_with_gbp_fourthwall_link(client) -> None:
+    """The Vidar card should match the live product and use its UK-currency route."""
+    response = client.get(reverse("main_site:merch"))
+    body = response.content.decode()
+
+    assert response.status_code == 200
+    assert "Vidar T-shirt" in body
+    assert "Lightweight unisex cotton T-shirt" in body
+    assert "vidar-t-shirt-front-flat.webp" in body
+    assert "vidar-t-shirt-back-flat.webp" in body
+    assert "Black, Team Purple, or Oxblood Black" in body
+    assert "https://josephlovesjohn-shop.fourthwall.com/en-gbp/products/vidar-t-shirt" in body
+
 
 def test_art_page_smoke_renders_split_gallery_and_lightbox_triggers(client) -> None:
     """The art route should render both gallery blocks and image lightbox triggers."""

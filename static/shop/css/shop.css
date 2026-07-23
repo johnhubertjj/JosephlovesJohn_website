@@ -331,6 +331,26 @@
     align-items: center;
 }
 
+.shop-order-totals {
+    display: grid;
+    gap: 0.55rem;
+    margin-top: 1rem;
+    padding-top: 1rem;
+    border-top: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.shop-order-total-row {
+    display: flex;
+    justify-content: space-between;
+    gap: 1rem;
+    align-items: baseline;
+}
+
+.shop-order-total-row--grand {
+    padding-top: 0.55rem;
+    border-top: 1px solid rgba(255, 255, 255, 0.1);
+}
+
 .shop-messages {
     list-style: none;
     margin: 0 0 1rem;

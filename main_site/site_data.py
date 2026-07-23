@@ -9,7 +9,7 @@ from django.conf import settings
 from django.db import OperationalError, ProgrammingError
 from django.urls import reverse
 from josephlovesjohn_site.assets import normalize_asset_path, public_asset_url, resolve_public_asset_source
-from shop.models import Product
+from shop.models import MerchProduct, Product
 
 from .cache import cache_shared_content
 from .content import SPOTIFY_SOCIAL_LINK, HeaderSocialLinkItem
@@ -119,6 +119,7 @@ MUSIC_STREAMING_LINKS = {
 }
 
 MUSIC_LIBRARY_CACHE_KEY = "music-library-items-v2"
+MERCH_STORE_CACHE_KEY = "merch-store-items-v4"
 
 MUSIC_TRACK_PUBLIC_SLUGS = {
     "dark-and-light-artist-version": "dark-and-light",
@@ -499,3 +500,34 @@ def get_music_library_item(slug):
         ),
         None,
     )
+
+
+@_cached_database_content(MERCH_STORE_CACHE_KEY)
+def get_merch_store_items():
+    """Return published merch catalogue entries with Fourthwall purchase links."""
+    products = list(
+        MerchProduct.objects.filter(is_published=True)
+        .order_by("sort_order", "id")
+    )
+
+    items = []
+    for product in products:
+        items.append(
+            {
+                "slug": product.slug,
+                "title": product.title,
+                "subtitle": product.subtitle,
+                "description": product.description,
+                "product_type": product.product_type,
+                "color": product.color,
+                "technique": product.technique,
+                "estimated_delivery": product.estimated_delivery,
+                "mockup_image_path": product.mockup_image_path,
+                "mockup_url": product.mockup_url,
+                "mockup_alt": product.mockup_alt or product.title,
+                "gallery_images": product.gallery_images,
+                "feature_items": product.feature_items,
+                "fourthwall_product_url": product.fourthwall_product_url,
+            }
+        )
+    return items

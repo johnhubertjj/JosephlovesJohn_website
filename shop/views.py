@@ -3,34 +3,35 @@
 import logging
 from decimal import Decimal
 from http import HTTPStatus
-from typing import Any, cast
+from typing import Any
 
 from django.conf import settings
 from django.contrib import messages
-from django.contrib.auth import login, logout
-from django.contrib.auth.mixins import LoginRequiredMixin
-from django.contrib.auth.models import User
-from django.contrib.auth.views import LoginView, PasswordResetView
 from django.core.exceptions import ImproperlyConfigured
 from django.http import FileResponse, Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
-from django.urls import reverse, reverse_lazy
+from django.urls import reverse
 from django.utils.decorators import method_decorator
 from django.views import View
 from django.views.decorators.cache import never_cache
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_POST
-from django.views.generic import FormView, TemplateView
-from josephlovesjohn_site.rate_limits import is_rate_limited
-from josephlovesjohn_site.recaptcha import verify_recaptcha_request
-from josephlovesjohn_site.site_urls import absolute_site_url, site_context
+from django.views.generic import TemplateView
+from josephlovesjohn_site.site_urls import absolute_site_url
 
-from .cart import add_product, build_cart_summary, clear_cart, get_cart_products, remove_product
+from .cart import (
+    add_product,
+    build_cart_summary,
+    clear_cart,
+    get_cart_lines,
+    get_cart_products,
+    remove_product,
+    uk_shipping_total_for_lines,
+)
 from .downloads import build_download_response, download_asset_exists
 from .emails import has_valid_download_access_token, send_order_confirmation_email
-from .forms import CheckoutConsentForm, RegisterForm, ShopAuthenticationForm
-from .models import CustomerProfile, Order, OrderItem, Product
-from .ownership import get_owned_product_slugs
+from .forms import CheckoutConsentForm
+from .models import Order, OrderItem, PrintfulFulfillment, Product
 
 stripe: Any | None = None
 logger = logging.getLogger(__name__)
@@ -112,19 +113,8 @@ def _remember_recent_order(request, order_id):
     request.session.modified = True
 
 
-def _ensure_user_can_access(request, order):
-    """Restrict authenticated orders to the owning user."""
-    if order.user_id and (
-        not request.user.is_authenticated or order.user_id != request.user.id
-    ):
-        raise Http404("Order not found")
-
-
-def _ensure_guest_session_can_access(request, order):
-    """Restrict guest orders to the session that completed payment."""
-    if order.user_id:
-        return
-
+def _ensure_recent_session_can_access(request, order):
+    """Restrict browser access to the session that completed payment."""
     allowed_orders = request.session.get("shop_recent_orders", [])
     if order.pk not in allowed_orders:
         raise Http404("Order not found")
@@ -136,27 +126,14 @@ def _has_download_email_access(request, item):
 
 
 def _ensure_download_access(request, item):
-    """Allow downloads for paid orders via account, recent session, or signed email link."""
+    """Allow paid downloads through the recent checkout session or a signed email link."""
     order = item.order
     if not order.is_paid:
         raise Http404("Order not found")
     if _has_download_email_access(request, item):
         return
 
-    _ensure_user_can_access(request, order)
-    _ensure_guest_session_can_access(request, order)
-
-
-def _sync_customer_profile_from_order(order):
-    """Save confirmed Stripe customer contact details back to the logged-in account."""
-    if not order.user_id:
-        return
-
-    CustomerProfile.objects.get_or_create(user=order.user)
-
-    if order.email and order.email != order.user.email:
-        order.user.email = order.email
-        order.user.save(update_fields=["email"])
+    _ensure_recent_session_can_access(request, order)
 
 
 def _apply_paid_checkout_session_to_order(order, checkout_session):
@@ -190,8 +167,6 @@ def _apply_paid_checkout_session_to_order(order, checkout_session):
     if order.status != Order.Status.CONFIRMED or "status" not in update_fields:
         update_fields.extend(["status", "stripe_payment_intent_id", "paid_at"])
 
-    if order.user_id:
-        _sync_customer_profile_from_order(order)
     order.save(update_fields=list(dict.fromkeys(update_fields)))
     return not was_paid
 
@@ -216,205 +191,6 @@ def _fulfill_checkout_session(checkout_session):
     return order
 
 
-def _already_owned_products(request, products):
-    """Return products in the current selection that the signed-in user already owns."""
-    owned_slugs = get_owned_product_slugs(request.user, slugs=[product.slug for product in products])
-    return [product for product in products if product.slug in owned_slugs]
-
-
-def _already_owned_error_for_products(products):
-    """Return a user-facing message when one or more selected products were already purchased."""
-    owned_titles = [product.title for product in products]
-    if len(owned_titles) == 1:
-        return (
-            "Already in your account",
-            f'You already bought "{owned_titles[0]}". It is ready in your account, so checkout has been paused.',
-        )
-
-    return (
-        "Some tracks are already yours",
-        "One or more tracks in your cart are already in your account, so checkout has been paused. "
-        "Remove them from the cart and try again.",
-    )
-
-
-@method_decorator(never_cache, name="dispatch")
-class ShopLoginView(LoginView):
-    """Render the login page for returning listeners."""
-
-    template_name = "shop/login.html"
-    authentication_form = ShopAuthenticationForm
-
-    def post(self, request, *args, **kwargs):
-        """Apply a basic cache-backed rate limit before authenticating."""
-        username = (request.POST.get("username") or "").strip().lower()
-        if is_rate_limited(
-            request,
-            scope="shop-login",
-            limit=settings.LOGIN_RATE_LIMIT_ATTEMPTS,
-            window_seconds=settings.LOGIN_RATE_LIMIT_WINDOW,
-            extra_identifier=username,
-        ):
-            form = self.get_form()
-            messages.error(request, "Too many login attempts. Please wait a few minutes and try again.")
-            return self.form_invalid(form)
-        if not verify_recaptcha_request(request, expected_action="login"):
-            form = self.get_form()
-            messages.error(request, "We could not verify this login attempt. Please refresh the page and try again.")
-            return self.form_invalid(form)
-
-        return super().post(request, *args, **kwargs)
-
-    def get_success_url(self):
-        """Return the next page after login.
-
-        :returns: Redirect URL after login.
-        :rtype: str
-        """
-        return self.get_redirect_url() or reverse("shop:account")
-
-
-@method_decorator(never_cache, name="dispatch")
-class ShopLogoutView(View):
-    """Log the user out and return them to the main music page."""
-
-    http_method_names = ["post"]
-
-    def post(self, request):
-        """Log out the current user via a simple POST request.
-
-        :param request: Current HTTP request.
-        :type request: django.http.HttpRequest
-        :returns: Redirect back to the music page.
-        :rtype: django.http.HttpResponseRedirect
-        """
-        logout(request)
-        messages.info(request, "You have been logged out.")
-        return redirect("main_site:music")
-
-
-@method_decorator(never_cache, name="dispatch")
-class ShopPasswordResetView(PasswordResetView):
-    """Send password reset emails using the canonical public site URL."""
-
-    def post(self, request, *args, **kwargs):
-        """Apply a basic rate limit before issuing reset emails."""
-        email = (request.POST.get("email") or "").strip().lower()
-        if is_rate_limited(
-            request,
-            scope="shop-password-reset",
-            limit=settings.PASSWORD_RESET_RATE_LIMIT_ATTEMPTS,
-            window_seconds=settings.PASSWORD_RESET_RATE_LIMIT_WINDOW,
-            extra_identifier=email,
-        ):
-            form = self.get_form()
-            messages.error(request, "Too many reset requests. Please wait a while before trying again.")
-            return self.form_invalid(form)
-
-        return super().post(request, *args, **kwargs)
-
-    def form_valid(self, form):
-        """Inject the canonical domain/protocol into reset emails when configured."""
-        extra_email_context = {**(self.extra_email_context or {}), **site_context(self.request)}
-        form.save(
-            use_https=extra_email_context["protocol"] == "https",
-            token_generator=self.token_generator,
-            from_email=self.from_email,
-            email_template_name=self.email_template_name,
-            subject_template_name=self.subject_template_name,
-            request=self.request,
-            html_email_template_name=self.html_email_template_name,
-            extra_email_context=extra_email_context,
-        )
-        return redirect(self.get_success_url())
-
-
-@method_decorator(never_cache, name="dispatch")
-class RegisterView(FormView):
-    """Create a reusable storefront account."""
-
-    template_name = "shop/register.html"
-    form_class = RegisterForm
-    success_url = reverse_lazy("shop:account")
-
-    def get_success_url(self):
-        """Return the next page after account creation.
-
-        :returns: Redirect URL after registration.
-        :rtype: str
-        """
-        return self.request.GET.get("next") or super().get_success_url()
-
-    def post(self, request, *args, **kwargs):
-        """Apply bot-resistant limits before creating a customer account."""
-        email = (request.POST.get("email") or "").strip().lower()
-        if is_rate_limited(
-            request,
-            scope="shop-register",
-            limit=settings.REGISTER_RATE_LIMIT_ATTEMPTS,
-            window_seconds=settings.REGISTER_RATE_LIMIT_WINDOW,
-            extra_identifier=email,
-        ):
-            form = self.get_form()
-            messages.error(request, "Too many account creation attempts. Please wait a while and try again.")
-            return self.form_invalid(form)
-        if not verify_recaptcha_request(request, expected_action="register"):
-            form = self.get_form()
-            messages.error(
-                request,
-                "We could not verify this account creation attempt. Please refresh the page and try again.",
-            )
-            return self.form_invalid(form)
-
-        return super().post(request, *args, **kwargs)
-
-    def form_valid(self, form):
-        """Persist the new account and profile.
-
-        :param form: Valid registration form.
-        :type form: shop.forms.RegisterForm
-        :returns: Redirect response.
-        :rtype: django.http.HttpResponse
-        """
-        user = form.save(commit=False)
-        user.email = form.cleaned_data["email"]
-        user.save()
-        CustomerProfile.objects.get_or_create(user=user)
-        login(self.request, user)
-        messages.success(self.request, "Your account is ready. You can now keep track of your purchases here.")
-        return super().form_valid(form)
-
-
-@method_decorator(never_cache, name="dispatch")
-class AccountView(LoginRequiredMixin, TemplateView):
-    """Show saved customer details and previous orders."""
-
-    template_name = "shop/account.html"
-    login_url = reverse_lazy("shop:login")
-
-    def get_context_data(self, **kwargs):
-        """Build the account dashboard context.
-
-        :param kwargs: Parent context data.
-        :type kwargs: dict[str, object]
-        :returns: Account page context.
-        :rtype: dict[str, object]
-        """
-        context = super().get_context_data(**kwargs)
-        user = cast(User, self.request.user)
-        profile, _ = CustomerProfile.objects.get_or_create(user=user)
-        context.update(
-            {
-                "profile": profile,
-                "orders": Order.objects.filter(
-                    user=user,
-                    status=Order.Status.CONFIRMED,
-                ).prefetch_related("items", "items__product"),
-            }
-        )
-        return context
-
-
 @method_decorator(never_cache, name="dispatch")
 class CheckoutView(View):
     """Launch Stripe Checkout for the current cart."""
@@ -426,22 +202,26 @@ class CheckoutView(View):
 
         return get_cart_products(request)
 
+    def _get_checkout_lines(self, request):
+        """Return the current typed cart lines for checkout processing."""
+
+        return get_cart_lines(request)
+
     def _redirect_empty_cart(self, request):
         """Return the standard empty-cart redirect response."""
 
-        messages.info(request, "Your cart is empty. Add a track from the music page to continue.")
+        messages.info(request, "Your cart is empty. Add a download from the music page to continue.")
         return redirect("main_site:music")
 
     def _render_checkout(
         self,
         request,
-        products,
+        lines,
         *,
         form=None,
         checkout_error="",
         checkout_error_title="Stripe checkout is unavailable",
         checkout_canceled=False,
-        owned_products=None,
     ):
         """Render the checkout template with a normalized context."""
 
@@ -449,14 +229,18 @@ class CheckoutView(View):
             request,
             self.template_name,
             self._context(
-                products,
+                lines,
                 form=form or CheckoutConsentForm(),
                 checkout_error=checkout_error,
                 checkout_error_title=checkout_error_title,
                 checkout_canceled=checkout_canceled,
-                owned_products=owned_products or [],
             ),
         )
+
+    def _download_products_from_lines(self, lines):
+        """Return downloadable Product instances from typed checkout lines."""
+
+        return [line["product"] for line in lines if line["line_type"] == "download"]
 
     def _download_availability_error(self, products):
         """Return a user-facing error when one or more paid downloads are unavailable."""
@@ -481,14 +265,6 @@ class CheckoutView(View):
             "Please try again shortly or get in touch.",
         )
 
-    def _already_owned_error(self, request, products):
-        """Return a user-facing error when the signed-in shopper already owns cart items."""
-        owned_products = _already_owned_products(request, products)
-        if not owned_products:
-            return None
-        error_title, error_message = _already_owned_error_for_products(owned_products)
-        return error_title, error_message, owned_products
-
     def get(self, request):
         """Start Stripe Checkout or render a fallback page if needed.
 
@@ -497,36 +273,26 @@ class CheckoutView(View):
         :returns: Checkout page response.
         :rtype: django.http.HttpResponse
         """
-        products = self._get_checkout_products(request)
-        if not products:
+        lines = self._get_checkout_lines(request)
+        if not lines:
             return self._redirect_empty_cart(request)
 
-        ownership_error = self._already_owned_error(request, products)
-        if ownership_error:
-            error_title, error_message, owned_products = ownership_error
-            return self._render_checkout(
-                request,
-                products,
-                checkout_error=error_message,
-                checkout_error_title=error_title,
-                owned_products=owned_products,
-            )
-
-        availability_error = self._download_availability_error(products)
+        download_products = self._download_products_from_lines(lines)
+        availability_error = self._download_availability_error(download_products)
         if availability_error:
             error_title, error_message = availability_error
             return self._render_checkout(
                 request,
-                products,
+                lines,
                 checkout_error=error_message,
                 checkout_error_title=error_title,
             )
 
         if request.GET.get("canceled"):
             messages.info(request, "Checkout was canceled, so your cart is still waiting for you.")
-            return self._render_checkout(request, products, checkout_canceled=True)
+            return self._render_checkout(request, lines, checkout_canceled=True)
 
-        return self._render_checkout(request, products)
+        return self._render_checkout(request, lines)
 
     def post(self, request):
         """Start Stripe Checkout from a form POST as a compatibility fallback.
@@ -536,54 +302,43 @@ class CheckoutView(View):
         :returns: Redirect or rendered error response.
         :rtype: django.http.HttpResponse
         """
-        products = self._get_checkout_products(request)
-        if not products:
+        lines = self._get_checkout_lines(request)
+        if not lines:
             return self._redirect_empty_cart(request)
 
         form = CheckoutConsentForm(request.POST)
         if not form.is_valid():
-            return self._render_checkout(request, products, form=form)
+            return self._render_checkout(request, lines, form=form)
 
-        ownership_error = self._already_owned_error(request, products)
-        if ownership_error:
-            error_title, error_message, owned_products = ownership_error
-            return self._render_checkout(
-                request,
-                products,
-                form=form,
-                checkout_error=error_message,
-                checkout_error_title=error_title,
-                owned_products=owned_products,
-            )
-
-        availability_error = self._download_availability_error(products)
+        download_products = self._download_products_from_lines(lines)
+        availability_error = self._download_availability_error(download_products)
         if availability_error:
             error_title, error_message = availability_error
             return self._render_checkout(
                 request,
-                products,
+                lines,
                 form=form,
                 checkout_error=error_message,
                 checkout_error_title=error_title,
             )
 
-        return self._start_checkout(request, products, form=form)
+        return self._start_checkout(request, lines, form=form)
 
-    def _start_checkout(self, request, products, *, form=None):
+    def _start_checkout(self, request, lines, *, form=None):
         """Create the pending order and redirect to Stripe Checkout."""
 
-        order = self._build_order(request, products)
+        order = self._build_order(request, lines)
 
         try:
             checkout_session = self._create_checkout_session(request, order)
         except ImproperlyConfigured as exc:
             order.delete()
-            return self._render_checkout(request, products, form=form, checkout_error=str(exc))
+            return self._render_checkout(request, lines, form=form, checkout_error=str(exc))
         except Exception:
             order.delete()
             return self._render_checkout(
                 request,
-                products,
+                lines,
                 form=form,
                 checkout_error="Stripe checkout could not be started right now. Please try again in a moment.",
             )
@@ -592,46 +347,61 @@ class CheckoutView(View):
         order.save(update_fields=["stripe_checkout_session_id"])
         return redirect(_stripe_value(checkout_session, "url"))
 
-    def _build_order(self, request, products):
+    def _build_order(self, request, lines):
         """Create a pending order from the current cart contents."""
 
-        subtotal = sum((product.price for product in products), Decimal("0.00"))
-        user = request.user if request.user.is_authenticated else None
-        full_name, email = self._get_customer_defaults(request)
+        subtotal = sum((line["price"] for line in lines), Decimal("0.00"))
+        shipping_total = uk_shipping_total_for_lines(lines)
         order = Order.objects.create(
-            user=user,
-            full_name=full_name,
-            email=email,
+            user=None,
+            full_name="Guest checkout",
+            email="",
             subtotal=subtotal,
-            total=subtotal,
+            shipping_total=shipping_total,
+            total=subtotal + shipping_total,
             notes="",
             status=Order.Status.PENDING,
         )
 
-        for product in products:
-            OrderItem.objects.create(
+        for line in lines:
+            if line["line_type"] == "download":
+                product = line["product"]
+                OrderItem.objects.create(
+                    order=order,
+                    line_type=OrderItem.LineType.DOWNLOAD,
+                    product=product,
+                    title_snapshot=product.title,
+                    artist_snapshot=product.artist_name,
+                    meta_snapshot=product.meta,
+                    price_snapshot=product.price,
+                    art_path_snapshot=product.art_path,
+                    art_alt_snapshot=product.art_alt,
+                    download_file_path=product.download_file_path,
+                )
+                continue
+
+            merch_product = line["product"]
+            variant = line["variant"]
+            item = OrderItem.objects.create(
                 order=order,
-                product=product,
-                title_snapshot=product.title,
-                artist_snapshot=product.artist_name,
-                meta_snapshot=product.meta,
-                price_snapshot=product.price,
-                art_path_snapshot=product.art_path,
-                art_alt_snapshot=product.art_alt,
-                download_file_path=product.download_file_path,
+                line_type=OrderItem.LineType.MERCH,
+                merch_product=merch_product,
+                merch_variant=variant,
+                title_snapshot=merch_product.title,
+                artist_snapshot="JosephlovesJohn",
+                meta_snapshot=variant.meta,
+                price_snapshot=variant.price,
+                art_path_snapshot=merch_product.mockup_image_path,
+                art_alt_snapshot=merch_product.mockup_alt,
+                download_file_path="",
+            )
+            PrintfulFulfillment.objects.create(
+                order_item=item,
+                sync_variant_id=variant.printful_sync_variant_id,
+                quantity=item.quantity,
             )
 
         return order
-
-    def _get_customer_defaults(self, request):
-        """Build the initial customer details that can be sent to Stripe."""
-
-        user = request.user
-        if not user.is_authenticated:
-            return "Guest checkout", ""
-
-        CustomerProfile.objects.get_or_create(user=user)
-        return user.username, user.email
 
     def _create_checkout_session(self, request, order):
         """Create the hosted Stripe Checkout session for the pending order."""
@@ -658,6 +428,21 @@ class CheckoutView(View):
                 }
             )
 
+        if order.shipping_total:
+            line_items.append(
+                {
+                    "price_data": {
+                        "currency": currency,
+                        "product_data": {
+                            "name": "UK shipping",
+                            "description": "Flat UK delivery for physical merch",
+                        },
+                        "unit_amount": int(order.shipping_total * 100),
+                    },
+                    "quantity": 1,
+                }
+            )
+
         session_kwargs = {
             "mode": "payment",
             "success_url": f"{success_url}?session_id={{CHECKOUT_SESSION_ID}}",
@@ -677,35 +462,44 @@ class CheckoutView(View):
 
     def _context(
         self,
-        products,
+        lines,
         *,
         form,
         checkout_error="",
         checkout_error_title,
         checkout_canceled=False,
-        owned_products=None,
     ):
         """Build the checkout rendering context.
 
-        :param products: Products in the cart.
-        :type products: list[shop.models.Product]
+        :param lines: Typed cart lines in the cart.
+        :type lines: list[dict[str, object]]
         :returns: Checkout template context.
         :rtype: dict[str, object]
         """
-        subtotal = sum((product.price for product in products), Decimal("0.00"))
+        subtotal = sum((line["price"] for line in lines), Decimal("0.00"))
+        shipping_total = uk_shipping_total_for_lines(lines)
+        total = subtotal + shipping_total
+        checkout_items = []
+        for line in lines:
+            if line["line_type"] == "download":
+                checkout_items.append(line["product"])
+            else:
+                checkout_items.append(line["variant"])
         return {
-            "checkout_items": products,
+            "checkout_items": checkout_items,
             "checkout_analytics": {
-                "item_count": len(products),
-                "total_amount": f"{subtotal:.2f}",
+                "item_count": len(checkout_items),
+                "total_amount": f"{total:.2f}",
             },
             "checkout_subtotal_display": f"£{subtotal:.2f}",
+            "checkout_shipping_display": f"£{shipping_total:.2f}",
+            "checkout_total_display": f"£{total:.2f}",
+            "checkout_has_merch": any(line["line_type"] == "merch" for line in lines),
+            "checkout_has_downloads": any(line["line_type"] == "download" for line in lines),
             "form": form,
             "checkout_error": checkout_error,
             "checkout_error_title": checkout_error_title,
             "checkout_canceled": checkout_canceled,
-            "checkout_owned_products": owned_products or [],
-            "checkout_account_url": reverse("shop:account"),
         }
 
 
@@ -725,13 +519,15 @@ class OrderSuccessView(TemplateView):
         :raises Http404: If the order should not be visible to the current user.
         """
         context = super().get_context_data(**kwargs)
-        order = get_object_or_404(Order.objects.prefetch_related("items", "items__product"), pk=kwargs["order_id"])
-        _ensure_user_can_access(self.request, order)
+        order = get_object_or_404(
+            Order.objects.prefetch_related("items", "items__product", "items__merch_product", "items__merch_variant"),
+            pk=kwargs["order_id"],
+        )
         if self.request.GET.get("session_id"):
             self._synchronize_checkout_session(order)
         elif not order.is_paid:
             raise Http404("Order not found")
-        _ensure_guest_session_can_access(self.request, order)
+        _ensure_recent_session_can_access(self.request, order)
         context["order"] = order
         context["purchase_analytics"] = {
             "order_id": str(order.pk),
@@ -760,15 +556,26 @@ class OrderSuccessView(TemplateView):
         try:
             email_was_sent = send_order_confirmation_email(self.request, order)
         except Exception:  # pragma: no cover - exercised in production mail failures.
-            messages.warning(
-                self.request,
-                "Payment is confirmed and your downloads are ready below, "
-                "but the download email could not be sent just yet.",
-            )
+            if order.has_download_items:
+                messages.warning(
+                    self.request,
+                    "Payment is confirmed and your downloads are ready below, "
+                    "but the confirmation email could not be sent just yet.",
+                )
+            else:
+                messages.warning(
+                    self.request,
+                    "Payment is confirmed, but the confirmation email could not be sent just yet.",
+                )
         if order_was_just_confirmed:
-            success_message = "Payment confirmed. Your music is ready below."
+            if order.has_download_items and order.has_merch_items:
+                success_message = "Payment confirmed. Your downloads are ready below, and your merch order is recorded."
+            elif order.has_download_items:
+                success_message = "Payment confirmed. Your music is ready below."
+            else:
+                success_message = "Payment confirmed. Your merch order is recorded."
             if email_was_sent:
-                success_message = "Payment confirmed. Your music is ready below, and a download email has been sent."
+                success_message = f"{success_message} A confirmation email has been sent."
             messages.success(self.request, success_message)
 
 
@@ -779,6 +586,8 @@ class OrderDownloadView(View):
     def get(self, request, item_id):
         """Redirect to a signed download URL or stream a local private file."""
         item = get_object_or_404(OrderItem.objects.select_related("order"), pk=item_id)
+        if item.line_type != OrderItem.LineType.DOWNLOAD:
+            raise Http404("Download not found")
         _ensure_download_access(request, item)
         order = item.order
         requested_format = request.GET.get("format", "mp3").strip().lower() or "mp3"
@@ -846,15 +655,6 @@ def cart_add(request, slug):
     :rtype: django.http.JsonResponse
     """
     product = get_object_or_404(Product, slug=slug, is_published=True)
-    if product.slug in get_owned_product_slugs(request.user, slugs=[product.slug]):
-        summary = build_cart_summary(request)
-        return JsonResponse(
-            {
-                **summary,
-                "message": f'You already bought "{product.title}". It is ready in your account.',
-            },
-            status=409,
-        )
     add_product(request, product)
     return JsonResponse(build_cart_summary(request))
 

@@ -26,6 +26,7 @@ class StaticViewSitemap(Sitemap):
             SitemapRoute("main_site:main", "weekly", 1.0),
             SitemapRoute("main_site:intro", "monthly", 0.7),
             SitemapRoute("main_site:music", "weekly", 0.9),
+            SitemapRoute("main_site:merch", "weekly", 0.8),
             SitemapRoute("main_site:art", "monthly", 0.8),
             SitemapRoute("main_site:contact", "monthly", 0.6),
             SitemapRoute("main_site:privacy", "yearly", 0.2),

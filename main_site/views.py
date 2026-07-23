@@ -60,6 +60,11 @@ def music(request):
     return _render_site_section(request, "music")
 
 
+def merch(request):
+    """Render the one-page site with the merch section activated."""
+    return _render_site_section(request, "merch")
+
+
 def music_track(request, slug):
     """Render a dedicated public page for one music track."""
     item = get_music_library_item(slug)

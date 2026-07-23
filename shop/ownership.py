@@ -11,6 +11,8 @@ def get_owned_product_slugs(user, *, slugs=None):
     queryset = OrderItem.objects.filter(
         order__user=user,
         order__status=Order.Status.CONFIRMED,
+        line_type=OrderItem.LineType.DOWNLOAD,
+        product__isnull=False,
     )
     if slugs is not None:
         queryset = queryset.filter(product__slug__in=slugs)

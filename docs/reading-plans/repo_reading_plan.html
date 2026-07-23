@@ -90,7 +90,6 @@
       <li><code>shop/cart.py</code></li>
       <li><code>shop/downloads.py</code></li>
       <li><code>shop/emails.py</code></li>
-      <li><code>shop/ownership.py</code></li>
     </ol>
 
     <h2>Day 4: Mastering Microsite</h2>
@@ -118,7 +117,6 @@
       <li><code>templates/main_site/includes/components/art/album_art_grid.html</code></li>
       <li><code>templates/main_site/includes/components/art/gig_photo_grid.html</code></li>
       <li><code>templates/shop/base.html</code></li>
-      <li><code>templates/shop/register.html</code></li>
       <li><code>templates/shop/checkout.html</code></li>
       <li><code>static/main_site/js/site.js</code></li>
       <li><code>static/main_site/js/cart.js</code></li>
@@ -158,11 +156,10 @@
     <h2>Recent Security Changes to Notice</h2>
     <ul>
       <li><code>josephlovesjohn_site/csp.py</code> now sends a Content Security Policy allowing only the expected first-party, Plausible, Kit/ConvertKit, Stripe, and configured asset origins.</li>
-      <li><code>shop/views.py</code> applies no-cache protections to account, authentication, checkout, cart, success, and download views so browser history does not revive stale private pages after logout.</li>
-      <li><code>templates/shop/base.html</code> includes a back-forward-cache guard for signed-in shop pages.</li>
-      <li><code>shop/forms.py</code> and <code>templates/shop/register.html</code> now use a registration honeypot, and registration rate limiting is configured through <code>REGISTER_RATE_LIMIT_ATTEMPTS</code> and <code>REGISTER_RATE_LIMIT_WINDOW</code>.</li>
-      <li><code>shop/models.py</code> no longer stores customer profile full names; account creation only needs username, email, and password.</li>
-      <li><code>render.yaml</code> documents the production-facing CSP and registration rate limit environment variables, though Render may still be managed manually.</li>
+      <li><code>shop/views.py</code> applies no-cache protections to checkout, cart, success, and download views.</li>
+      <li>Customer accounts are no longer public; every new order uses guest checkout and receives time-limited signed download links by email.</li>
+      <li>Recent-session order access and signed email tokens keep downloads private without login credentials.</li>
+      <li><code>render.yaml</code> documents the production-facing CSP environment variables, though Render may still be managed manually.</li>
     </ul>
 
     <h2>Fast-Track Version</h2>

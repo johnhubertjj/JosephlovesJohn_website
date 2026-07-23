@@ -11,8 +11,8 @@
     var dialog = modal.querySelector(".music-cart-dialog");
     var closeButtons = modal.querySelectorAll("[data-cart-close]");
     var checkoutButton = modal.querySelector("[data-cart-checkout]");
-    var ownershipNote = modal.querySelector("[data-cart-ownership-note]");
     var subtotalValue = modal.querySelector("[data-cart-subtotal]");
+    var totalValue = modal.querySelector("[data-cart-total]");
     var itemList = modal.querySelector("[data-cart-items]");
     var emptyState = modal.querySelector("[data-cart-empty]");
     var countTargets = document.querySelectorAll("[data-cart-count]");
@@ -79,7 +79,7 @@
         itemList.innerHTML = items
             .map(function (item) {
                 return [
-                    '<li class="music-cart-item" data-cart-slug="' + escapeHtml(item.slug) + '">',
+                    '<li class="music-cart-item" data-cart-key="' + escapeHtml(item.key || item.slug) + '">',
                     '<img src="' + escapeHtml(item.art_url) + '" alt="' + escapeHtml(item.art_alt || item.title) + '">',
                     '<div class="music-cart-item-copy">',
                     '<strong>' + escapeHtml(item.title) + '</strong>',
@@ -98,7 +98,9 @@
         if (subtotalValue) {
             subtotalValue.textContent = summary.subtotal_display || "£0.00";
         }
-
+        if (totalValue) {
+            totalValue.textContent = summary.total_display || summary.subtotal_display || "£0.00";
+        }
         countTargets.forEach(function (target) {
             target.textContent = String(summary.item_count || 0);
         });
@@ -112,14 +114,8 @@
 
         if (checkoutButton) {
             checkoutButton.setAttribute("href", summary.checkout_url || checkoutButton.getAttribute("href") || "#");
-            checkoutButton.classList.toggle("is-disabled", !!summary.is_empty || !!summary.has_owned_items);
-            checkoutButton.classList.toggle("is-hidden", !!summary.has_owned_items);
-            checkoutButton.setAttribute("aria-disabled", (summary.is_empty || summary.has_owned_items) ? "true" : "false");
-        }
-
-        if (ownershipNote) {
-            ownershipNote.textContent = summary.ownership_message || "";
-            ownershipNote.classList.toggle("is-hidden", !summary.has_owned_items);
+            checkoutButton.classList.toggle("is-disabled", !!summary.is_empty);
+            checkoutButton.setAttribute("aria-disabled", summary.is_empty ? "true" : "false");
         }
     }
 
@@ -150,14 +146,10 @@
         }
     }
 
-    function returnToMusicView() {
-        if (window.location.pathname !== musicUrl) {
-            window.location.href = musicUrl;
-            return;
-        }
-
-        if (window.location.hash !== "#music") {
+    function returnToShopView() {
+        if (window.location.pathname === musicUrl && window.location.hash !== "#music") {
             window.location.hash = "music";
+            return;
         }
     }
 
@@ -181,6 +173,29 @@
         });
     }
 
+    function addButtonToCart(button, url) {
+        if (!url || button.disabled) {
+            return;
+        }
+
+        button.disabled = true;
+        postJson(url)
+            .then(function (summary) {
+                applySummary(summary);
+                trackAddToCart(button);
+                openModal(button);
+            })
+            .catch(function (error) {
+                if (error && error.payload) {
+                    applySummary(error.payload);
+                }
+                window.alert(error && error.message ? error.message : "Something went wrong adding that item. Please try again.");
+            })
+            .finally(function () {
+                button.disabled = false;
+            });
+    }
+
     floatingButton.addEventListener("click", function (event) {
         event.preventDefault();
         event.stopPropagation();
@@ -199,7 +214,7 @@
         event.stopPropagation();
         if (event.target === modal || event.target.hasAttribute("data-cart-close")) {
             closeModal();
-            returnToMusicView();
+            returnToShopView();
         }
     });
 
@@ -251,7 +266,7 @@
                 }
             })
             .catch(function () {
-                window.alert("Something went wrong removing that song. Please try again.");
+                window.alert("Something went wrong removing that item. Please try again.");
             });
     });
 
@@ -259,27 +274,7 @@
         button.addEventListener("click", function (event) {
             event.preventDefault();
             event.stopPropagation();
-            var url = button.getAttribute("data-cart-add-url");
-            if (!url) {
-                return;
-            }
-
-            button.disabled = true;
-            postJson(url)
-                .then(function (summary) {
-                    applySummary(summary);
-                    trackAddToCart(button);
-                    openModal(button);
-                })
-                .catch(function (error) {
-                    if (error && error.payload) {
-                        applySummary(error.payload);
-                    }
-                    window.alert(error && error.message ? error.message : "Something went wrong adding that song. Please try again.");
-                })
-                .finally(function () {
-                    button.disabled = false;
-                });
+            addButtonToCart(button, button.getAttribute("data-cart-add-url"));
         });
     });
 })();

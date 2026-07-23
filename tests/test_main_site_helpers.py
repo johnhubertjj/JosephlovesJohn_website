@@ -663,6 +663,7 @@ def test_site_context_collects_expected_sections(monkeypatch) -> None:
     monkeypatch.setattr(site_context, "get_header_social_links", lambda: [{"label": "Bandcamp"}])
     monkeypatch.setattr(site_context, "get_primary_nav_items", lambda: [{"label": "Music"}])
     monkeypatch.setattr(site_context, "get_music_library_items", lambda: [{"title": "Song"}])
+    monkeypatch.setattr(site_context, "get_merch_store_items", lambda: [{"title": "Sweatshirt"}])
     monkeypatch.setattr(site_context, "get_gig_photo_items", lambda: [{"title": "Photo"}])
     monkeypatch.setattr(site_context, "get_album_art_items", lambda: [{"caption": "Art"}])
 
@@ -672,5 +673,6 @@ def test_site_context_collects_expected_sections(monkeypatch) -> None:
     assert context["header_social_links"] == [{"label": "Bandcamp"}]
     assert context["primary_nav_items"] == [{"label": "Music"}]
     assert context["music_items"] == [{"title": "Song"}]
+    assert context["merch_items"] == [{"title": "Sweatshirt"}]
     assert context["gig_photo_items"] == [{"title": "Photo"}]
     assert context["album_art_items"] == [{"caption": "Art"}]

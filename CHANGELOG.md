@@ -6,6 +6,11 @@ This project follows simple semantic versioning for production releases:
 - the current package version is `v1.3.3`
 - the latest tagged release is `v1.1.1`
 
+## Unreleased
+
+- Removed the public customer account, registration, login, logout, and password-reset flows
+- Made every direct-download purchase a guest checkout and kept downloads protected by the recent checkout session or time-limited signed email links
+
 ## v1.3.3 - 2026-05-11
 
 - Added Plausible pageview tracking to the standalone track-link pages so `/music/dark-and-light/` and `/music/dark-and-light-instrumental/` appear as normal page paths in Plausible reports

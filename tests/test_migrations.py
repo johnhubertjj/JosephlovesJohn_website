@@ -13,6 +13,7 @@ migration_0003 = import_module("main_site.migrations.0003_albumart_animationasse
 migration_0004 = import_module("main_site.migrations.0004_headersociallink_primarynavitem")
 migration_0005 = import_module("main_site.migrations.0005_spotify_social_link")
 migration_0006 = import_module("main_site.migrations.0006_promote_bristol_folk_house_photo_10")
+migration_0009 = import_module("main_site.migrations.0009_move_shop_link_to_top_nav")
 shop_migration_0002 = import_module("shop.migrations.0002_seed_music_products")
 
 pytestmark = [pytest.mark.django_db, pytest.mark.integration]
@@ -139,6 +140,28 @@ def test_seed_header_and_nav_items_populates_defaults_once() -> None:
         "TikTok",
     ]
     assert first_nav_labels == ["Intro", "Music", "Art", "Contact"]
+
+
+def test_move_shop_link_to_top_nav_removes_and_restores_database_item() -> None:
+    """The top-level Shop link should no longer be duplicated in the lower navigation."""
+    PrimaryNavItem.objects.all().delete()
+    PrimaryNavItem.objects.create(
+        label="Shop",
+        href=migration_0009.FOURTHWALL_SHOP_URL,
+        sort_order=2,
+        is_active=True,
+    )
+
+    migration_0009.remove_shop_from_primary_nav(django_apps, None)
+
+    assert not PrimaryNavItem.objects.filter(href=migration_0009.FOURTHWALL_SHOP_URL).exists()
+
+    migration_0009.restore_shop_to_primary_nav(django_apps, None)
+
+    restored = PrimaryNavItem.objects.get(href=migration_0009.FOURTHWALL_SHOP_URL)
+    assert restored.label == "Shop"
+    assert restored.sort_order == 2
+    assert restored.is_active is True
 
 
 def test_promote_bristol_photo_10_makes_it_the_first_gig_photo() -> None:

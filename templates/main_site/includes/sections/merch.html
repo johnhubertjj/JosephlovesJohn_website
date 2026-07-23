@@ -1,0 +1,124 @@
+<article id="merch">
+    <h2 class="major">Merch</h2>
+    {% if merch_items %}
+        <div class="merch-store">
+            {% for item in merch_items %}
+                <section class="merch-product">
+                    <div class="merch-gallery" data-merch-gallery aria-label="{{ item.title }} mockups">
+                        <figure class="merch-gallery-main">
+                            <img
+                                data-merch-gallery-main
+                                src="{{ item.mockup_url }}"
+                                alt="{{ item.mockup_alt }}"
+                                decoding="async"
+                                {% if active_section == 'merch' %}
+                                    fetchpriority="high"
+                                {% else %}
+                                    loading="lazy"
+                                    fetchpriority="low"
+                                {% endif %}
+                            />
+                        </figure>
+                        <div class="merch-gallery-browser">
+                            <button
+                                type="button"
+                                class="merch-gallery-scroll"
+                                data-merch-gallery-scroll="-1"
+                                aria-label="Previous mockups"
+                            >
+                                <span class="fas fa-chevron-left" aria-hidden="true"></span>
+                            </button>
+                            <div class="merch-gallery-thumbs" data-merch-gallery-strip>
+                                {% for image in item.gallery_images %}
+                                    <button
+                                        type="button"
+                                        class="merch-gallery-thumb{% if forloop.first %} is-active{% endif %}"
+                                        data-merch-gallery-thumb
+                                        data-full-src="{{ image.url }}"
+                                        data-full-alt="{{ image.alt }}"
+                                        aria-label="View {{ item.title }} mockup {{ forloop.counter }}"
+                                        aria-current="{% if forloop.first %}true{% else %}false{% endif %}"
+                                    >
+                                        <img src="{{ image.url }}" alt="{{ image.alt }}" loading="lazy" decoding="async" />
+                                    </button>
+                                {% endfor %}
+                            </div>
+                            <button
+                                type="button"
+                                class="merch-gallery-scroll"
+                                data-merch-gallery-scroll="1"
+                                aria-label="Next mockups"
+                            >
+                                <span class="fas fa-chevron-right" aria-hidden="true"></span>
+                            </button>
+                        </div>
+                    </div>
+                    <div class="merch-product-details">
+                        <div class="merch-product-copy">
+                            <h3>{{ item.title }}</h3>
+                            <p class="merch-product-subtitle">{{ item.subtitle }}</p>
+                            <p>{{ item.description }}</p>
+
+                            <dl class="merch-product-facts">
+                                <div>
+                                    <dt>Checkout</dt>
+                                    <dd>Fourthwall storefront</dd>
+                                </div>
+                                <div>
+                                    <dt>Technique</dt>
+                                    <dd>{{ item.technique|default:'All-over print' }}</dd>
+                                </div>
+                                <div>
+                                    <dt>Colour</dt>
+                                    <dd>{{ item.color }}</dd>
+                                </div>
+                            </dl>
+
+                            {% if item.feature_items %}
+                                <ul class="merch-feature-list">
+                                    {% for feature in item.feature_items %}
+                                        <li>{{ feature }}</li>
+                                    {% endfor %}
+                                </ul>
+                            {% endif %}
+                        </div>
+
+                        <aside class="merch-purchase-panel" aria-label="Buy {{ item.title }}">
+                            <div class="merch-price-summary">
+                                <span>Merch checkout</span>
+                                <strong>Choose your size on Fourthwall</strong>
+                            </div>
+                            <p class="merch-checkout-copy">
+                                Fourthwall handles the product options, payment, production, delivery, and order support.
+                            </p>
+                            <div class="merch-purchase-actions">
+                                {% if item.fourthwall_product_url %}
+                                    <a
+                                        class="button primary music-accent-button merch-fourthwall-button"
+                                        href="{{ item.fourthwall_product_url }}"
+                                        rel="external"
+                                        data-merch-fourthwall-link
+                                    >
+                                        Choose size &amp; buy
+                                    </a>
+                                {% else %}
+                                    <span
+                                        class="button merch-fourthwall-button is-disabled"
+                                        aria-disabled="true"
+                                    >
+                                        Shop opening soon
+                                    </span>
+                                {% endif %}
+                            </div>
+                            <p class="merch-shipping-note">
+                                The final price and delivery options are shown before payment on Fourthwall.
+                            </p>
+                        </aside>
+                    </div>
+                </section>
+            {% endfor %}
+        </div>
+    {% else %}
+        <p>No merch is available just yet.</p>
+    {% endif %}
+</article>

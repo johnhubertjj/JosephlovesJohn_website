@@ -6,7 +6,6 @@ from django.conf import settings
 from django.contrib.messages import get_messages
 from django.urls import reverse
 from josephlovesjohn_site.site_urls import absolute_site_url
-from shop.ownership import get_owned_product_slugs
 
 from .content import LEGAL_PAGE_CONTENT
 from .forms import ContactForm
@@ -15,6 +14,7 @@ from .site_data import (
     get_album_art_items,
     get_gig_photo_items,
     get_header_social_links,
+    get_merch_store_items,
     get_music_library_items,
     get_primary_nav_items,
 )
@@ -23,6 +23,7 @@ CANONICAL_ROUTES = {
     "main": "main_site:main",
     "intro": "main_site:intro",
     "music": "main_site:music",
+    "merch": "main_site:merch",
     "art": "main_site:art",
     "contact": "main_site:contact",
 }
@@ -33,21 +34,18 @@ def build_site_context(active_section, *, contact_form=None, request=None):
     section_key = active_section or "main"
     header_social_links = get_header_social_links()
     music_items = get_music_library_items()
+    merch_items = get_merch_store_items()
     contact_messages = [
         message
         for message in (get_messages(request) if request is not None else [])
         if "contact" in message.extra_tags.split()
     ]
-    owned_slug_candidates = [item.get("slug") for item in music_items if item.get("slug")]
-    owned_music_slugs = sorted(
-        get_owned_product_slugs(getattr(request, "user", None), slugs=owned_slug_candidates)
-    )
     return {
         "active_section": active_section,
         "header_social_links": header_social_links,
         "primary_nav_items": get_primary_nav_items(),
         "music_items": music_items,
-        "owned_music_slugs": owned_music_slugs,
+        "merch_items": merch_items,
         "gig_photo_items": get_gig_photo_items(),
         "album_art_items": get_album_art_items(),
         "contact_form": contact_form or ContactForm(),
@@ -57,6 +55,7 @@ def build_site_context(active_section, *, contact_form=None, request=None):
             canonical_url=absolute_site_url(reverse(CANONICAL_ROUTES[section_key])),
             header_social_links=cast(list[dict[str, str]], header_social_links),
             music_items=music_items,
+            merch_items=merch_items,
         ),
     }
 

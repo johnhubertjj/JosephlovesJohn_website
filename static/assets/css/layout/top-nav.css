@@ -22,20 +22,10 @@
 	display: -webkit-flex;
 	display: -ms-flex;
 	display: flex;
+	gap: 0.75rem;
 	margin-bottom: 0;
 	list-style: none;
 	padding-left: 0;
-	border: solid 1px #ffffff;
-	border-radius: 4px;
-	background-color: rgba(19, 21, 25, 0.35);
-	-moz-backdrop-filter: blur(0.35rem);
-	-webkit-backdrop-filter: blur(0.35rem);
-	-ms-backdrop-filter: blur(0.35rem);
-	backdrop-filter: blur(0.35rem);
-	-moz-transition: background-color 0.2s ease, box-shadow 0.2s ease;
-	-webkit-transition: background-color 0.2s ease, box-shadow 0.2s ease;
-	-ms-transition: background-color 0.2s ease, box-shadow 0.2s ease;
-	transition: background-color 0.2s ease, box-shadow 0.2s ease;
 }
 
 #top-nav ul li {
@@ -51,7 +41,22 @@
 	text-transform: uppercase;
 	letter-spacing: 0.2rem;
 	font-size: 0.8rem;
-	border-bottom: 0;
+	border: solid 1px #ffffff;
+	border-radius: 4px;
+	background-color: rgba(19, 21, 25, 0.35);
+	-moz-backdrop-filter: blur(0.35rem);
+	-webkit-backdrop-filter: blur(0.35rem);
+	-ms-backdrop-filter: blur(0.35rem);
+	backdrop-filter: blur(0.35rem);
+	-moz-transition: background-color 0.2s ease, box-shadow 0.2s ease;
+	-webkit-transition: background-color 0.2s ease, box-shadow 0.2s ease;
+	-ms-transition: background-color 0.2s ease, box-shadow 0.2s ease;
+	transition: background-color 0.2s ease, box-shadow 0.2s ease;
+	white-space: nowrap;
+}
+
+#top-nav ul li.top-nav-shop a {
+	min-width: 6rem;
 }
 
 #top-nav ul li a:hover {
@@ -62,7 +67,7 @@
 	background-color: rgba(255, 255, 255, 0.175);
 }
 
-#top-nav.is-docked ul {
+#top-nav.is-docked ul li a {
 	background-color: rgba(0, 0, 0, 0.94);
 	box-shadow: 0 0 1.25rem rgba(0, 0, 0, 0.35);
 	-moz-backdrop-filter: none;
@@ -114,7 +119,7 @@ body.is-article-visible #top-nav {
 	#top-nav {
 		top: 1rem;
 		width: calc(100% - 2rem);
-		max-width: 18rem;
+		max-width: 22rem;
 	}
 
 	#wrapper.has-top-nav {
@@ -127,18 +132,33 @@ body.is-article-visible #top-nav {
 
 	#top-nav ul {
 		width: 100%;
+		gap: 0.5rem;
 	}
 
-	#top-nav ul li,
-	#top-nav ul li a {
-		width: 100%;
+	#top-nav ul li {
+		width: auto;
+	}
+
+	#top-nav ul li.top-nav-mastering {
+		flex: 1 1 auto;
+	}
+
+	#top-nav ul li.top-nav-shop {
+		flex: 0 0 auto;
 	}
 
 	#top-nav ul li a {
+		width: auto;
 		min-width: 0;
 		text-align: center;
-		padding-left: 1.6rem;
-		padding-right: 1.4rem;
+		padding-left: 0.8rem;
+		padding-right: 0.68rem;
+		font-size: 0.68rem;
+		letter-spacing: 0.13rem;
+	}
+
+	#top-nav ul li.top-nav-shop a {
+		min-width: 4.75rem;
 	}
 
 	#top-nav.is-docked {

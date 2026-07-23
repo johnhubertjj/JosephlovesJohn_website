@@ -1,7 +1,15 @@
 {% extends 'shop/base.html' %}
 {% block shop_title %}Order confirmed | JosephlovesJohn{% endblock %}
 {% block shop_heading %}Order confirmed{% endblock %}
-{% block shop_subtitle %}Stripe has confirmed your payment, and your tracks are ready below for immediate download.{% endblock %}
+{% block shop_subtitle %}
+    {% if order.has_download_items and order.has_merch_items %}
+        Stripe has confirmed your payment. Your downloads are ready below and your merch order is recorded.
+    {% elif order.has_merch_items %}
+        Stripe has confirmed your payment and your merch order is recorded.
+    {% else %}
+        Stripe has confirmed your payment, and your tracks are ready below for immediate download.
+    {% endif %}
+{% endblock %}
 
 {% block shop_content %}
     <div
@@ -18,7 +26,9 @@
                 <h2>Order #{{ order.id }}</h2>
             </div>
             {% if order.confirmation_email_sent_at and order.email %}
-                <p class="shop-inline-note">A download email has been sent to {{ order.email }}.</p>
+                <p class="shop-inline-note">A confirmation email with time-limited download links has been sent to {{ order.email }}. No account or activation is required.</p>
+            {% elif order.has_merch_items and not order.has_download_items %}
+                <p class="shop-inline-note">Your merch order is recorded for UK delivery.</p>
             {% else %}
                 <p class="shop-inline-note">Your downloads are ready below for immediate access.</p>
             {% endif %}
@@ -27,11 +37,13 @@
                     <li>
                         <div>
                             <strong>{{ item.title_snapshot }}</strong>
-                            <p>{{ item.artist_snapshot }}</p>
+                            <p>{{ item.meta_snapshot|default:item.artist_snapshot }}</p>
                         </div>
                         <div class="shop-button-row">
                             {% for link in item.download_links %}
                                 <a class="button" href="{{ link.url }}" download>Download {{ link.label }}</a>
+                            {% empty %}
+                                <span>Recorded for fulfillment</span>
                             {% endfor %}
                         </div>
                     </li>
@@ -39,6 +51,6 @@
             </ul>
         </section>
 
-        {% include 'shop/includes/order_summary.html' with items=order.items.all total_display=order.total_display summary_title='Order summary' only %}
+        {% include 'shop/includes/order_summary.html' with items=order.items.all subtotal_display=order.subtotal_display shipping_display=order.shipping_total_display total_display=order.total_display has_shipping=order.has_merch_items summary_title='Order summary' only %}
     </div>
 {% endblock %}
