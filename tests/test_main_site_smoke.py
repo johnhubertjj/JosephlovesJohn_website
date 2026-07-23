@@ -40,7 +40,7 @@ def test_homepage_smoke_renders_layout_navigation_and_social_links(client) -> No
 
     mastering_link = 'data-mastering-link="true"'
     shop_link = (
-        '<a href="https://josephlovesjohn-shop.fourthwall.com/en-gbp" '
+        '<a href="https://shop.josephlovesjohn.com/" '
         'data-shop-link="true">Shop</a>'
     )
     assert shop_link in body
