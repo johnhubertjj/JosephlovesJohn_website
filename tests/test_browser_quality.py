@@ -217,8 +217,6 @@ def test_webhook_first_browser_success_flow_sends_one_email_and_unlocks_success_
     browser_page.locator("[data-cart-checkout]").click()
     browser_page.wait_for_url("**/shop/checkout/")
 
-    browser_page.locator("#id_accept_terms").check()
-    browser_page.locator("#id_confirm_uk_customer").check()
     browser_page.locator("[data-checkout-submit]").click()
     browser_page.wait_for_function("window.location.pathname.includes('/shop/success/')")
     browser_page.wait_for_load_state("load")
@@ -509,8 +507,6 @@ def test_real_hosted_stripe_page_round_trip_in_browser(browser_page, live_server
     browser_page.locator("[data-cart-checkout]").click()
     browser_page.wait_for_url("**/shop/checkout/")
 
-    browser_page.locator("#id_accept_terms").check()
-    browser_page.locator("#id_confirm_uk_customer").check()
     browser_page.locator("[data-checkout-submit]").click()
     browser_page.wait_for_url(re.compile(r"https://checkout\.stripe\.com/.*"))
 

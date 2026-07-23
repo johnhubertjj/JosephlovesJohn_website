@@ -49,7 +49,21 @@ def test_music_route_structured_data_points_to_track_pages(client) -> None:
     assert response.status_code == 200
     assert "http://127.0.0.1:8000/music/dark-and-light/" in body
     assert "http://127.0.0.1:8000/music/dark-and-light-instrumental/" in body
+    assert "http://127.0.0.1:8000/music/vidar/" in body
     assert "http://127.0.0.1:8000/music/#dark-and-light-artist-version" not in body
+
+
+def test_music_route_renders_vidar_as_the_latest_release(client) -> None:
+    """Vidar should appear first with its artwork, preview, and purchase control."""
+    response = client.get(reverse("main_site:music"))
+    body = response.content.decode()
+
+    assert response.status_code == 200
+    assert body.index("Vidar") < body.index("Dark and Light - Artist Version")
+    assert "/static/images/album_art/vidar-cover.webp" in body
+    assert "/static/audio/vidar-main-mix-ams-master-2026.mp3" in body
+    assert 'href="/music/vidar/"' in body
+    assert 'data-cart-item-slug="vidar"' in body
 
 
 def test_music_track_route_renders_clean_service_link_page(client) -> None:

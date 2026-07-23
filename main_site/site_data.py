@@ -118,7 +118,7 @@ MUSIC_STREAMING_LINKS = {
     ],
 }
 
-MUSIC_LIBRARY_CACHE_KEY = "music-library-items-v2"
+MUSIC_LIBRARY_CACHE_KEY = "music-library-items-v3"
 MERCH_STORE_CACHE_KEY = "merch-store-items-v4"
 
 MUSIC_TRACK_PUBLIC_SLUGS = {

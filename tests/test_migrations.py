@@ -1,5 +1,6 @@
 """Regression tests for the gallery seed and normalization migrations."""
 
+from decimal import Decimal
 from importlib import import_module
 
 import pytest
@@ -15,6 +16,7 @@ migration_0005 = import_module("main_site.migrations.0005_spotify_social_link")
 migration_0006 = import_module("main_site.migrations.0006_promote_bristol_folk_house_photo_10")
 migration_0009 = import_module("main_site.migrations.0009_move_shop_link_to_top_nav")
 shop_migration_0002 = import_module("shop.migrations.0002_seed_music_products")
+shop_migration_0014 = import_module("shop.migrations.0014_seed_vidar_music_release")
 
 pytestmark = [pytest.mark.django_db, pytest.mark.integration]
 
@@ -82,6 +84,25 @@ def test_shop_seed_music_products_populates_catalog_once() -> None:
 
     assert first_pass == ["dark-and-light-artist-version", "dark-and-light-instrumental"]
     assert list(Product.objects.order_by("sort_order").values_list("slug", flat=True)) == first_pass
+
+
+def test_seed_vidar_release_populates_catalog_once() -> None:
+    """The Vidar migration should upsert one published direct-download release."""
+    Product.objects.filter(slug="vidar").delete()
+
+    shop_migration_0014.seed_vidar_release(django_apps, None)
+    shop_migration_0014.seed_vidar_release(django_apps, None)
+
+    vidar = Product.objects.get(slug="vidar")
+    assert Product.objects.filter(slug="vidar").count() == 1
+    assert vidar.title == "Vidar"
+    assert vidar.artist_name == "JosephlovesJohn"
+    assert vidar.art_path == "images/album_art/vidar-cover.webp"
+    assert vidar.preview_file_mp3 == "audio/vidar-main-mix-ams-master-2026.mp3"
+    assert vidar.download_file_path == "audio/vidar-main-mix-ams-master-2026.mp3"
+    assert vidar.price == Decimal("1.00")
+    assert vidar.sort_order == 0
+    assert vidar.is_published is True
 
 
 def test_sort_order_normalization_rewrites_gig_photos_to_zero_based_values() -> None:

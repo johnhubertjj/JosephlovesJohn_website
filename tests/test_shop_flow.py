@@ -18,11 +18,6 @@ from shop.models import MerchVariant, Order, OrderItem, Product
 
 pytestmark = [pytest.mark.django_db, pytest.mark.integration]
 
-VALID_CHECKOUT_CONSENTS = {
-    "accept_terms": "on",
-    "confirm_uk_customer": "on",
-}
-
 
 def assert_response_is_not_cacheable(response) -> None:
     """Assert that a response tells browsers/proxies not to retain private shop pages."""
@@ -325,7 +320,7 @@ def test_checkout_treats_a_legacy_signed_in_session_as_guest_checkout(
     client.post(reverse("shop:cart_add", args=[seeded_product.slug]))
 
     review_response = client.get(reverse("shop:checkout"))
-    response = client.post(reverse("shop:checkout"), VALID_CHECKOUT_CONSENTS)
+    response = client.post(reverse("shop:checkout"))
 
     order = Order.objects.get()
 
@@ -350,20 +345,18 @@ def test_checkout_get_renders_review_page_before_redirect_to_stripe(
     assert response.status_code == 200
     assert Order.objects.count() == 0
     assert "shop/css/shop.css" in body
-    assert 'id="id_accept_terms"' in body
-    assert 'for="id_accept_terms"' in body
-    assert 'id="id_confirm_uk_customer"' in body
+    assert 'type="checkbox"' not in body
+    assert "required acknowledgements" not in body
     assert "UK-based customers only" in body
     assert "customers with a UK address" in body
-    assert 'class="shop-checkbox-indicator"' in body
     assert "Continue to Stripe Checkout" in body
 
 
 def test_checkout_post_redirects_to_stripe_checkout(client, seeded_product: Product, fake_stripe_checkout) -> None:
-    """Posting valid acknowledgements should create the Stripe Checkout session."""
+    """Posting the review form should create the Stripe Checkout session without consent fields."""
     client.post(reverse("shop:cart_add", args=[seeded_product.slug]))
 
-    response = client.post(reverse("shop:checkout"), VALID_CHECKOUT_CONSENTS)
+    response = client.post(reverse("shop:checkout"))
 
     order = Order.objects.get()
     item = order.items.get()
@@ -399,7 +392,7 @@ def test_checkout_ignores_legacy_merch_cart_entries(
     session["shop_cart"] = [f"merch:{seeded_merch_variant.pk}"]
     session.save()
 
-    response = client.post(reverse("shop:checkout"), VALID_CHECKOUT_CONSENTS)
+    response = client.post(reverse("shop:checkout"))
 
     assert response.status_code == 302
     assert response.headers["Location"] == reverse("main_site:music")
@@ -414,35 +407,11 @@ def test_checkout_uses_the_canonical_site_url_for_stripe_redirects(
     client.post(reverse("shop:cart_add", args=[seeded_product.slug]))
 
     with override_settings(SITE_URL="https://josephlovesjohn.com"):
-        client.post(reverse("shop:checkout"), VALID_CHECKOUT_CONSENTS)
+        client.post(reverse("shop:checkout"))
 
     checkout_payload = fake_stripe_checkout["created_payloads"][0]
     assert checkout_payload["success_url"].startswith("https://josephlovesjohn.com/shop/success/")
     assert checkout_payload["cancel_url"] == "https://josephlovesjohn.com/shop/checkout/?canceled=1"
-
-
-def test_checkout_post_requires_digital_download_acknowledgements(client, seeded_product: Product) -> None:
-    """Checkout should not start until the required legal acknowledgements are confirmed."""
-    client.post(reverse("shop:cart_add", args=[seeded_product.slug]))
-
-    response = client.post(reverse("shop:checkout"))
-    body = response.content.decode()
-
-    assert response.status_code == 200
-    assert "This field is required." in body
-    assert Order.objects.count() == 0
-
-
-def test_checkout_post_requires_uk_customer_acknowledgement(client, seeded_product: Product) -> None:
-    """Checkout should not start until the shopper confirms UK availability."""
-    client.post(reverse("shop:cart_add", args=[seeded_product.slug]))
-
-    response = client.post(reverse("shop:checkout"), {"accept_terms": "on"})
-    body = response.content.decode()
-
-    assert response.status_code == 200
-    assert "This field is required." in body
-    assert Order.objects.count() == 0
 
 
 def test_checkout_uses_configured_allowed_countries(client, seeded_product: Product, fake_stripe_checkout) -> None:
@@ -450,7 +419,7 @@ def test_checkout_uses_configured_allowed_countries(client, seeded_product: Prod
     client.post(reverse("shop:cart_add", args=[seeded_product.slug]))
 
     with override_settings(SHOP_ALLOWED_COUNTRIES=["GB", "IM", "JE", "GG"]):
-        client.post(reverse("shop:checkout"), VALID_CHECKOUT_CONSENTS)
+        client.post(reverse("shop:checkout"))
 
     checkout_payload = fake_stripe_checkout["created_payloads"][0]
     assert checkout_payload["shipping_address_collection"] == {"allowed_countries": ["GB", "IM", "JE", "GG"]}
@@ -462,7 +431,7 @@ def test_checkout_post_blocks_payment_when_a_download_is_unavailable(client, see
     seeded_product.save(update_fields=["download_file_path"])
     client.post(reverse("shop:cart_add", args=[seeded_product.slug]))
 
-    response = client.post(reverse("shop:checkout"), VALID_CHECKOUT_CONSENTS)
+    response = client.post(reverse("shop:checkout"))
     body = response.content.decode()
 
     assert response.status_code == 200
@@ -508,7 +477,7 @@ def test_checkout_allows_repeat_purchase_without_account_ownership_rules(
     session.save()
 
     review_response = client.get(reverse("shop:checkout"))
-    response = client.post(reverse("shop:checkout"), VALID_CHECKOUT_CONSENTS)
+    response = client.post(reverse("shop:checkout"))
     new_order = Order.objects.exclude(pk=owned_order.pk).get()
 
     assert review_response.status_code == 200
@@ -529,7 +498,7 @@ def test_success_page_confirms_paid_stripe_session_and_clears_cart(
 ) -> None:
     """The success page should verify the Stripe session before unlocking downloads."""
     client.post(reverse("shop:cart_add", args=[seeded_product.slug]))
-    client.post(reverse("shop:checkout"), VALID_CHECKOUT_CONSENTS)
+    client.post(reverse("shop:checkout"))
     order = Order.objects.get()
 
     fake_stripe_checkout["sessions"]["cs_test_1"].update(
@@ -568,7 +537,7 @@ def test_success_page_still_allows_guest_after_webhook_confirmation(
 ) -> None:
     """Webhook-confirmed guest orders should still unlock on the Stripe redirect."""
     client.post(reverse("shop:cart_add", args=[seeded_product.slug]))
-    client.post(reverse("shop:checkout"), VALID_CHECKOUT_CONSENTS)
+    client.post(reverse("shop:checkout"))
     order = Order.objects.get()
 
     fake_stripe_checkout["sessions"]["cs_test_1"].update(
@@ -617,7 +586,7 @@ def test_checkout_renders_config_error_and_deletes_pending_order(
 
     monkeypatch.setattr(shop_views, "_get_stripe_module", raise_config_error)
 
-    response = client.post(reverse("shop:checkout"), VALID_CHECKOUT_CONSENTS)
+    response = client.post(reverse("shop:checkout"))
 
     assert response.status_code == 200
     assert "Checkout is not configured yet." in response.content.decode()
@@ -635,7 +604,7 @@ def test_checkout_renders_generic_error_and_deletes_pending_order(
 
     monkeypatch.setattr(shop_views.CheckoutView, "_create_checkout_session", raise_runtime_error)
 
-    response = client.post(reverse("shop:checkout"), VALID_CHECKOUT_CONSENTS)
+    response = client.post(reverse("shop:checkout"))
     body = response.content.decode()
 
     assert response.status_code == 200
@@ -852,7 +821,7 @@ def test_signed_email_download_link_allows_guest_access_without_recent_session(
     """The emailed download link should work even without the original guest session."""
     create_private_download_asset(seeded_product.download_file_path, content=b"paid file")
     client.post(reverse("shop:cart_add", args=[seeded_product.slug]))
-    client.post(reverse("shop:checkout"), VALID_CHECKOUT_CONSENTS)
+    client.post(reverse("shop:checkout"))
     order = Order.objects.get()
 
     fake_stripe_checkout["sessions"]["cs_test_1"].update(

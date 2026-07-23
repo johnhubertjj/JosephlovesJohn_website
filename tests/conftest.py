@@ -152,6 +152,20 @@ def ensure_seeded_shop_products(request: pytest.FixtureRequest) -> None:
 
     seed_payloads = (
         {
+            "title": "Vidar",
+            "slug": "vidar",
+            "artist_name": "JosephlovesJohn",
+            "meta": "Single",
+            "description": "The original main mix of Vidar by JosephlovesJohn.",
+            "art_path": "images/album_art/vidar-cover.webp",
+            "art_alt": "Vidar cover artwork with a wolf in a purple and red-lit cathedral",
+            "preview_file_mp3": "audio/vidar-main-mix-ams-master-2026.mp3",
+            "download_file_path": "audio/vidar-main-mix-ams-master-2026.mp3",
+            "price": Decimal("1.00"),
+            "sort_order": 0,
+            "is_reversed": True,
+        },
+        {
             "title": "Dark and Light - Artist Version",
             "slug": "dark-and-light-artist-version",
             "artist_name": "JosephlovesJohn and Jayne Connell",

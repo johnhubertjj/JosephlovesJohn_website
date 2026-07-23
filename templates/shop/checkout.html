@@ -29,7 +29,7 @@
             {% elif checkout_canceled %}
                 <p class="shop-inline-note">Your cart is still here. When you're ready, try Stripe Checkout again.</p>
             {% else %}
-                <p class="shop-inline-note">Review the order details below, confirm the required acknowledgements, and then continue to Stripe. This shop is currently available to UK-based customers only.</p>
+                <p class="shop-inline-note">Review the order details below, then continue to Stripe. This shop is currently available to UK-based customers only.</p>
             {% endif %}
 
             <div class="shop-policy-summary">
@@ -46,23 +46,12 @@
                 <p><strong>Availability:</strong> Checkout is limited to customers with a UK address.</p>
             </div>
 
-            <form method="post" class="shop-form" novalidate>
+            <form method="post" class="shop-form">
                 {% csrf_token %}
-                {% for field in form %}
-                    <div class="shop-form-field shop-form-field--checkbox{% if field.errors %} has-errors{% endif %}">
-                        {{ field }}
-                        <label for="{{ field.id_for_label }}" class="shop-checkbox-label">
-                            <span class="shop-checkbox-indicator" aria-hidden="true"></span>
-                            <span class="shop-checkbox-text">{{ field.label }}</span>
-                        </label>
-                        {% for error in field.errors %}<p class="shop-field-error">{{ error }}</p>{% endfor %}
-                    </div>
-                {% endfor %}
                 <button
                     type="submit"
                     class="button primary shop-primary-button"
                     data-checkout-submit
-                    {% if not form.accept_terms.value or not form.confirm_uk_customer.value %}disabled{% endif %}
                 >
                     Continue to Stripe Checkout
                 </button>
@@ -71,28 +60,4 @@
 
         {% include 'shop/includes/order_summary.html' with items=checkout_items subtotal_display=checkout_subtotal_display shipping_display=checkout_shipping_display total_display=checkout_total_display has_shipping=checkout_has_merch summary_title='This order' only %}
     </div>
-{% endblock %}
-
-{% block scripts %}
-    {{ block.super }}
-    <script>
-        (function () {
-            var checkboxes = document.querySelectorAll(".shop-form input[type='checkbox'][required]");
-            var submitButton = document.querySelector("[data-checkout-submit]");
-            if (!checkboxes.length || !submitButton) {
-                return;
-            }
-
-            function syncButtonState() {
-                submitButton.disabled = Array.prototype.some.call(checkboxes, function (checkbox) {
-                    return !checkbox.checked;
-                });
-            }
-
-            Array.prototype.forEach.call(checkboxes, function (checkbox) {
-                checkbox.addEventListener("change", syncButtonState);
-            });
-            syncButtonState();
-        })();
-    </script>
 {% endblock %}

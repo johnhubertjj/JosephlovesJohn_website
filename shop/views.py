@@ -30,7 +30,6 @@ from .cart import (
 )
 from .downloads import build_download_response, download_asset_exists
 from .emails import has_valid_download_access_token, send_order_confirmation_email
-from .forms import CheckoutConsentForm
 from .models import Order, OrderItem, PrintfulFulfillment, Product
 
 stripe: Any | None = None
@@ -218,7 +217,6 @@ class CheckoutView(View):
         request,
         lines,
         *,
-        form=None,
         checkout_error="",
         checkout_error_title="Stripe checkout is unavailable",
         checkout_canceled=False,
@@ -230,7 +228,6 @@ class CheckoutView(View):
             self.template_name,
             self._context(
                 lines,
-                form=form or CheckoutConsentForm(),
                 checkout_error=checkout_error,
                 checkout_error_title=checkout_error_title,
                 checkout_canceled=checkout_canceled,
@@ -295,7 +292,7 @@ class CheckoutView(View):
         return self._render_checkout(request, lines)
 
     def post(self, request):
-        """Start Stripe Checkout from a form POST as a compatibility fallback.
+        """Start Stripe Checkout from the review-page form.
 
         :param request: Current HTTP request.
         :type request: django.http.HttpRequest
@@ -306,10 +303,6 @@ class CheckoutView(View):
         if not lines:
             return self._redirect_empty_cart(request)
 
-        form = CheckoutConsentForm(request.POST)
-        if not form.is_valid():
-            return self._render_checkout(request, lines, form=form)
-
         download_products = self._download_products_from_lines(lines)
         availability_error = self._download_availability_error(download_products)
         if availability_error:
@@ -317,14 +310,13 @@ class CheckoutView(View):
             return self._render_checkout(
                 request,
                 lines,
-                form=form,
                 checkout_error=error_message,
                 checkout_error_title=error_title,
             )
 
-        return self._start_checkout(request, lines, form=form)
+        return self._start_checkout(request, lines)
 
-    def _start_checkout(self, request, lines, *, form=None):
+    def _start_checkout(self, request, lines):
         """Create the pending order and redirect to Stripe Checkout."""
 
         order = self._build_order(request, lines)
@@ -333,13 +325,12 @@ class CheckoutView(View):
             checkout_session = self._create_checkout_session(request, order)
         except ImproperlyConfigured as exc:
             order.delete()
-            return self._render_checkout(request, lines, form=form, checkout_error=str(exc))
+            return self._render_checkout(request, lines, checkout_error=str(exc))
         except Exception:
             order.delete()
             return self._render_checkout(
                 request,
                 lines,
-                form=form,
                 checkout_error="Stripe checkout could not be started right now. Please try again in a moment.",
             )
 
@@ -464,7 +455,6 @@ class CheckoutView(View):
         self,
         lines,
         *,
-        form,
         checkout_error="",
         checkout_error_title,
         checkout_canceled=False,
@@ -496,7 +486,6 @@ class CheckoutView(View):
             "checkout_total_display": f"£{total:.2f}",
             "checkout_has_merch": any(line["line_type"] == "merch" for line in lines),
             "checkout_has_downloads": any(line["line_type"] == "download" for line in lines),
-            "form": form,
             "checkout_error": checkout_error,
             "checkout_error_title": checkout_error_title,
             "checkout_canceled": checkout_canceled,
