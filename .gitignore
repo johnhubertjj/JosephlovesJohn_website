@@ -101,3 +101,5 @@ perf-report/
 
 # Contract
 docs/contracts/*
+
+static/shop/images/

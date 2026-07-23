@@ -1,7 +1,6 @@
 """Integration tests for the reusable shop flow."""
 
 import json
-import re
 import sys
 from decimal import Decimal
 from types import SimpleNamespace
@@ -9,21 +8,15 @@ from urllib.parse import urlsplit
 
 import pytest
 import stripe as stripe_sdk
-from django.contrib.auth import get_user_model
 from django.core import mail
 from django.core.cache import cache
 from django.core.exceptions import ImproperlyConfigured
 from django.test import Client, override_settings
 from django.urls import reverse
 from shop import views as shop_views
-from shop.models import CustomerProfile, Order, OrderItem, Product
+from shop.models import MerchVariant, Order, OrderItem, Product
 
 pytestmark = [pytest.mark.django_db, pytest.mark.integration]
-
-VALID_CHECKOUT_CONSENTS = {
-    "accept_terms": "on",
-    "confirm_uk_customer": "on",
-}
 
 
 def assert_response_is_not_cacheable(response) -> None:
@@ -39,6 +32,17 @@ def seeded_product() -> Product:
     :rtype: shop.models.Product
     """
     return Product.objects.order_by("sort_order", "id").first()
+
+
+@pytest.fixture
+def seeded_merch_variant() -> MerchVariant:
+    """Return the first seeded merch variant."""
+    return (
+        MerchVariant.objects.select_related("product")
+        .filter(is_active=True, product__is_published=True)
+        .order_by("product__sort_order", "sort_order", "id")
+        .first()
+    )
 
 
 @pytest.fixture
@@ -111,8 +115,21 @@ def test_cart_add_and_remove_endpoints_return_updated_summary(client, seeded_pro
     assert remove_payload["is_empty"] is True
 
 
-def test_cart_add_blocks_already_owned_downloads(client, django_user_model, seeded_product: Product) -> None:
-    """Signed-in owners should not be able to add an already purchased track back to the cart."""
+def test_local_merch_cart_endpoint_is_not_available(
+    client,
+    seeded_merch_variant: MerchVariant,
+) -> None:
+    """Merch must not be purchasable through the site's Stripe-backed cart."""
+    response = client.post(f"/shop/cart/add/merch/{seeded_merch_variant.pk}/")
+
+    assert response.status_code == 404
+    assert client.session.get("shop_cart") in (None, [])
+
+
+def test_cart_add_allows_a_repeat_purchase_from_a_legacy_signed_in_session(
+    client, django_user_model, seeded_product: Product
+) -> None:
+    """Legacy authenticated sessions should not restore account-based ownership rules."""
     user = django_user_model.objects.create_user(
         username="collector",
         email="collector@example.com",
@@ -142,9 +159,9 @@ def test_cart_add_blocks_already_owned_downloads(client, django_user_model, seed
     response = client.post(reverse("shop:cart_add", args=[seeded_product.slug]))
     payload = response.json()
 
-    assert response.status_code == 409
-    assert payload["item_count"] == 0
-    assert payload["message"] == f'You already bought "{seeded_product.title}". It is ready in your account.'
+    assert response.status_code == 200
+    assert payload["item_count"] == 1
+    assert payload["items"][0]["slug"] == seeded_product.slug
 
 
 def test_get_stripe_module_requires_installed_sdk(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -243,44 +260,6 @@ def test_apply_paid_checkout_session_supports_nested_stripe_sdk_objects() -> Non
     assert order.is_paid is True
 
 
-def test_sync_customer_profile_from_order_updates_email_without_storing_profile_name(django_user_model) -> None:
-    """Confirmed orders should refresh the login email without storing profile names."""
-    user = django_user_model.objects.create_user(
-        username="shopper",
-        email="old@example.com",
-        password="secret123",
-    )
-    profile = CustomerProfile.objects.create(user=user, marketing_opt_in=True)
-    order = Order.objects.create(
-        user=user,
-        full_name="Updated Name",
-        email="new@example.com",
-        subtotal=Decimal("1.00"),
-        total=Decimal("1.00"),
-    )
-
-    shop_views._sync_customer_profile_from_order(order)
-
-    profile.refresh_from_db()
-    user.refresh_from_db()
-    assert profile.marketing_opt_in is True
-    assert user.email == "new@example.com"
-
-
-def test_sync_customer_profile_from_order_ignores_guest_orders() -> None:
-    """Guest orders should not attempt profile synchronization."""
-    guest_order = Order.objects.create(
-        full_name="Guest Buyer",
-        email="guest@example.com",
-        subtotal=Decimal("1.00"),
-        total=Decimal("1.00"),
-    )
-
-    shop_views._sync_customer_profile_from_order(guest_order)
-
-    assert CustomerProfile.objects.count() == 0
-
-
 def test_fulfill_checkout_session_returns_none_without_required_identifiers() -> None:
     """Webhook fulfillment should ignore sessions that do not name an order and session."""
     assert shop_views._fulfill_checkout_session({"metadata": {}}) is None
@@ -294,261 +273,22 @@ def test_fulfill_checkout_session_returns_none_for_unknown_orders() -> None:
     )
 
 
-def test_login_view_redirects_to_next_parameter_after_success(client, django_user_model) -> None:
-    """Returning listeners should be redirected to their requested next page after login."""
-    django_user_model.objects.create_user(
-        username="listener",
-        email="listener@example.com",
-        password="secret123",
-    )
-
-    response = client.post(
-        reverse("shop:login") + f"?next={reverse('shop:checkout')}",
-        {"username": "listener", "password": "secret123"},
-    )
-
-    assert response.status_code == 302
-    assert response.headers["Location"] == reverse("shop:checkout")
-
-
-def test_login_page_links_to_password_reset(client) -> None:
-    """The shop login page should link to the password reset flow."""
-    response = client.get(reverse("shop:login"))
-
-    assert response.status_code == 200
-    assert reverse("shop:password_reset") in response.content.decode()
-    assert_response_is_not_cacheable(response)
-
-
-@override_settings(RECAPTCHA_SITE_KEY="site-key", RECAPTCHA_SECRET_KEY="secret-key")
-def test_login_page_renders_recaptcha_v3_hook(client) -> None:
-    """The login form should include the invisible reCAPTCHA v3 client hook when enabled."""
-    response = client.get(reverse("shop:login"))
-    body = response.content.decode()
-
-    assert 'data-recaptcha-action="login"' in body
-    assert 'name="g-recaptcha-response"' in body
-    assert "https://www.google.com/recaptcha/api.js?render=site-key" in body
-
-
-def test_login_shows_username_error_when_account_is_unknown(client) -> None:
-    """Unknown usernames should show a field-level error below the username input."""
-    response = client.post(
-        reverse("shop:login"),
-        {"username": "missing-user", "password": "secret123"},
-    )
-    body = response.content.decode()
-
-    assert response.status_code == 200
-    assert "That username or email is not recognised." in body
-    assert "That password is incorrect." not in body
-
-
-def test_login_shows_password_error_when_password_is_wrong(client, django_user_model) -> None:
-    """Known usernames with a bad password should show a field-level password error."""
-    django_user_model.objects.create_user(
-        username="listener",
-        email="listener@example.com",
-        password="secret123",
-    )
-
-    response = client.post(
-        reverse("shop:login"),
-        {"username": "listener", "password": "wrong-password"},
-    )
-    body = response.content.decode()
-
-    assert response.status_code == 200
-    assert "That password is incorrect." in body
-    assert "That username or email is not recognised." not in body
-
-
-def test_login_accepts_email_address(client, django_user_model) -> None:
-    """Returning listeners should be able to log in with their email address."""
-    django_user_model.objects.create_user(
-        username="listener",
-        email="listener@example.com",
-        password="secret123",
-    )
-
-    response = client.post(
-        reverse("shop:login"),
-        {"username": "listener@example.com", "password": "secret123"},
-    )
-
-    assert response.status_code == 302
-    assert response.headers["Location"] == reverse("shop:account")
-
-
-def test_login_rate_limit_blocks_repeated_attempts(client, django_user_model) -> None:
-    """Repeated login attempts should be rate limited with a user-facing message."""
-    django_user_model.objects.create_user(
-        username="listener",
-        email="listener@example.com",
-        password="secret123",
-    )
-
-    with override_settings(LOGIN_RATE_LIMIT_ATTEMPTS=1, LOGIN_RATE_LIMIT_WINDOW=300):
-        first_response = client.post(reverse("shop:login"), {"username": "listener", "password": "wrong-password"})
-        second_response = client.post(reverse("shop:login"), {"username": "listener", "password": "wrong-password"})
-
-    assert first_response.status_code == 200
-    assert second_response.status_code == 200
-    assert "Too many login attempts" in second_response.content.decode()
-
-
-@override_settings(RECAPTCHA_SITE_KEY="site-key", RECAPTCHA_SECRET_KEY="secret-key")
-def test_login_blocks_failed_recaptcha(client, django_user_model, monkeypatch) -> None:
-    """Login should stop before authentication when reCAPTCHA verification fails."""
-    django_user_model.objects.create_user(
-        username="listener",
-        email="listener@example.com",
-        password="secret123",
-    )
-    monkeypatch.setattr("shop.views.verify_recaptcha_request", lambda request, expected_action: False)
-
-    response = client.post(
-        reverse("shop:login"),
-        {"username": "listener", "password": "secret123", "g-recaptcha-response": "bad-token"},
-    )
-
-    assert response.status_code == 200
-    assert "We could not verify this login attempt." in response.content.decode()
-    assert client.session.get("_auth_user_id") is None
-
-
-def test_logout_requires_post_and_redirects_back_to_music_page(client, django_user_model) -> None:
-    """Logging out should require POST and return listeners to the music section."""
-    user = django_user_model.objects.create_user(
-        username="listener",
-        email="listener@example.com",
-        password="secret123",
-    )
-    client.force_login(user)
-
-    get_response = client.get(reverse("shop:logout"))
-    response = client.post(reverse("shop:logout"))
-
-    assert get_response.status_code == 405
-    assert response.status_code == 302
-    assert response.headers["Location"] == reverse("main_site:music")
-
-
-def test_authenticated_shop_pages_revalidate_when_restored_from_browser_history(client, django_user_model) -> None:
-    """Authenticated shop pages should reload after browser back-forward cache restores them."""
-    user = django_user_model.objects.create_user(
-        username="listener",
-        email="listener@example.com",
-        password="secret123",
-    )
-    client.force_login(user)
-
-    response = client.get(reverse("shop:account"))
-    body = response.content.decode()
-
-    assert response.status_code == 200
-    assert "back_forward" in body
-    assert "window.location.reload()" in body
-
-
-@override_settings(
-    EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend",
-    DEFAULT_FROM_EMAIL="sales@josephlovesjohn.com",
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/shop/login/",
+        "/shop/logout/",
+        "/shop/register/",
+        "/shop/account/",
+        "/shop/password-reset/",
+        "/shop/password-reset/done/",
+        "/shop/reset/example/token/",
+        "/shop/reset/complete/",
+    ],
 )
-def test_password_reset_sends_email_for_known_account(client, django_user_model) -> None:
-    """Known customer emails should receive a reset message."""
-    django_user_model.objects.create_user(
-        username="listener",
-        email="listener@example.com",
-        password="secret123",
-    )
-
-    response = client.post(reverse("shop:password_reset"), {"email": "listener@example.com"})
-
-    assert response.status_code == 302
-    assert response.headers["Location"] == reverse("shop:password_reset_done")
-    assert len(mail.outbox) == 1
-    sent_email = mail.outbox[0]
-    assert sent_email.to == ["listener@example.com"]
-    assert "Reset your JosephlovesJohn password" in sent_email.subject
-    assert "/shop/reset/" in sent_email.body
-
-
-@override_settings(
-    EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend",
-    DEFAULT_FROM_EMAIL="sales@josephlovesjohn.com",
-    SITE_URL="https://josephlovesjohn.com",
-)
-def test_password_reset_uses_the_canonical_site_url(client, django_user_model) -> None:
-    """Password reset emails should use the configured public domain."""
-    django_user_model.objects.create_user(
-        username="listener",
-        email="listener@example.com",
-        password="secret123",
-    )
-
-    client.post(reverse("shop:password_reset"), {"email": "listener@example.com"})
-
-    assert len(mail.outbox) == 1
-    assert "https://josephlovesjohn.com/shop/reset/" in mail.outbox[0].body
-
-
-@override_settings(
-    EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend",
-    DEFAULT_FROM_EMAIL="sales@josephlovesjohn.com",
-)
-def test_password_reset_rate_limit_blocks_repeated_attempts(client, django_user_model) -> None:
-    """Repeated password reset requests should be rate limited."""
-    django_user_model.objects.create_user(
-        username="listener",
-        email="listener@example.com",
-        password="secret123",
-    )
-
-    with override_settings(PASSWORD_RESET_RATE_LIMIT_ATTEMPTS=1, PASSWORD_RESET_RATE_LIMIT_WINDOW=3600):
-        first_response = client.post(reverse("shop:password_reset"), {"email": "listener@example.com"})
-        second_response = client.post(reverse("shop:password_reset"), {"email": "listener@example.com"})
-
-    assert first_response.status_code == 302
-    assert second_response.status_code == 200
-    assert "Too many reset requests" in second_response.content.decode()
-
-
-@override_settings(
-    EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend",
-    DEFAULT_FROM_EMAIL="sales@josephlovesjohn.com",
-)
-def test_password_reset_confirm_updates_password(client, django_user_model) -> None:
-    """Customers should be able to set a new password from the emailed reset link."""
-    user = django_user_model.objects.create_user(
-        username="listener",
-        email="listener@example.com",
-        password="old-password-123",
-    )
-    client.post(reverse("shop:password_reset"), {"email": "listener@example.com"})
-
-    assert len(mail.outbox) == 1
-    body = mail.outbox[0].body
-    match = re.search(r"https?://[^/\s]+(?P<path>/shop/reset/[^/\s]+/[^/\s]+/)", body)
-    assert match is not None
-
-    confirm_path = match.group("path")
-    confirm_response = client.get(confirm_path)
-    set_password_path = confirm_response.headers["Location"]
-    complete_response = client.post(
-        set_password_path,
-        {
-            "new_password1": "new-SuperSafePass123",
-            "new_password2": "new-SuperSafePass123",
-        },
-    )
-    user.refresh_from_db()
-
-    assert confirm_response.status_code == 302
-    assert set_password_path.endswith("/set-password/")
-    assert complete_response.status_code == 302
-    assert complete_response.headers["Location"] == reverse("shop:password_reset_complete")
-    assert user.check_password("new-SuperSafePass123") is True
+def test_customer_account_routes_are_not_available(client, path: str) -> None:
+    """The public shop should not expose account, login, or password-management endpoints."""
+    assert client.get(path).status_code == 404
 
 
 def test_checkout_get_redirects_empty_cart_back_to_music(client) -> None:
@@ -567,30 +307,30 @@ def test_checkout_post_redirects_empty_cart_back_to_music(client) -> None:
     assert response.headers["Location"] == reverse("main_site:music")
 
 
-def test_checkout_get_redirects_authenticated_user_to_stripe_with_saved_email(
+def test_checkout_treats_a_legacy_signed_in_session_as_guest_checkout(
     client, django_user_model, seeded_product: Product, fake_stripe_checkout
 ) -> None:
-    """Logged-in listeners should carry their saved email into Stripe checkout."""
+    """New orders should never attach to an old customer account or prefill its email."""
     user = django_user_model.objects.create_user(
         username="listener",
         email="listener@example.com",
         password="secret123",
     )
-    CustomerProfile.objects.create(user=user)
     client.force_login(user)
     client.post(reverse("shop:cart_add", args=[seeded_product.slug]))
 
     review_response = client.get(reverse("shop:checkout"))
-    response = client.post(reverse("shop:checkout"), VALID_CHECKOUT_CONSENTS)
+    response = client.post(reverse("shop:checkout"))
 
     order = Order.objects.get()
 
     assert review_response.status_code == 200
     assert response.status_code == 302
     assert response.headers["Location"] == "https://checkout.stripe.test/cs_test_1"
-    assert order.full_name == "listener"
-    assert order.email == "listener@example.com"
-    assert fake_stripe_checkout["created_payloads"][0]["customer_email"] == "listener@example.com"
+    assert order.user is None
+    assert order.full_name == "Guest checkout"
+    assert order.email == ""
+    assert "customer_email" not in fake_stripe_checkout["created_payloads"][0]
 
 
 def test_checkout_get_renders_review_page_before_redirect_to_stripe(
@@ -605,20 +345,18 @@ def test_checkout_get_renders_review_page_before_redirect_to_stripe(
     assert response.status_code == 200
     assert Order.objects.count() == 0
     assert "shop/css/shop.css" in body
-    assert 'id="id_accept_terms"' in body
-    assert 'for="id_accept_terms"' in body
-    assert 'id="id_confirm_uk_customer"' in body
+    assert 'type="checkbox"' not in body
+    assert "required acknowledgements" not in body
     assert "UK-based customers only" in body
     assert "customers with a UK address" in body
-    assert 'class="shop-checkbox-indicator"' in body
     assert "Continue to Stripe Checkout" in body
 
 
 def test_checkout_post_redirects_to_stripe_checkout(client, seeded_product: Product, fake_stripe_checkout) -> None:
-    """Posting valid acknowledgements should create the Stripe Checkout session."""
+    """Posting the review form should create the Stripe Checkout session without consent fields."""
     client.post(reverse("shop:cart_add", args=[seeded_product.slug]))
 
-    response = client.post(reverse("shop:checkout"), VALID_CHECKOUT_CONSENTS)
+    response = client.post(reverse("shop:checkout"))
 
     order = Order.objects.get()
     item = order.items.get()
@@ -644,6 +382,24 @@ def test_checkout_post_redirects_to_stripe_checkout(client, seeded_product: Prod
     assert "customer_email" not in checkout_payload
 
 
+def test_checkout_ignores_legacy_merch_cart_entries(
+    client,
+    seeded_merch_variant: MerchVariant,
+    fake_stripe_checkout,
+) -> None:
+    """Old sessions must not create new Stripe or Printful merch orders."""
+    session = client.session
+    session["shop_cart"] = [f"merch:{seeded_merch_variant.pk}"]
+    session.save()
+
+    response = client.post(reverse("shop:checkout"))
+
+    assert response.status_code == 302
+    assert response.headers["Location"] == reverse("main_site:music")
+    assert Order.objects.count() == 0
+    assert fake_stripe_checkout["created_payloads"] == []
+
+
 def test_checkout_uses_the_canonical_site_url_for_stripe_redirects(
     client, seeded_product: Product, fake_stripe_checkout
 ) -> None:
@@ -651,35 +407,11 @@ def test_checkout_uses_the_canonical_site_url_for_stripe_redirects(
     client.post(reverse("shop:cart_add", args=[seeded_product.slug]))
 
     with override_settings(SITE_URL="https://josephlovesjohn.com"):
-        client.post(reverse("shop:checkout"), VALID_CHECKOUT_CONSENTS)
+        client.post(reverse("shop:checkout"))
 
     checkout_payload = fake_stripe_checkout["created_payloads"][0]
     assert checkout_payload["success_url"].startswith("https://josephlovesjohn.com/shop/success/")
     assert checkout_payload["cancel_url"] == "https://josephlovesjohn.com/shop/checkout/?canceled=1"
-
-
-def test_checkout_post_requires_digital_download_acknowledgements(client, seeded_product: Product) -> None:
-    """Checkout should not start until the required legal acknowledgements are confirmed."""
-    client.post(reverse("shop:cart_add", args=[seeded_product.slug]))
-
-    response = client.post(reverse("shop:checkout"))
-    body = response.content.decode()
-
-    assert response.status_code == 200
-    assert "This field is required." in body
-    assert Order.objects.count() == 0
-
-
-def test_checkout_post_requires_uk_customer_acknowledgement(client, seeded_product: Product) -> None:
-    """Checkout should not start until the shopper confirms UK availability."""
-    client.post(reverse("shop:cart_add", args=[seeded_product.slug]))
-
-    response = client.post(reverse("shop:checkout"), {"accept_terms": "on"})
-    body = response.content.decode()
-
-    assert response.status_code == 200
-    assert "This field is required." in body
-    assert Order.objects.count() == 0
 
 
 def test_checkout_uses_configured_allowed_countries(client, seeded_product: Product, fake_stripe_checkout) -> None:
@@ -687,7 +419,7 @@ def test_checkout_uses_configured_allowed_countries(client, seeded_product: Prod
     client.post(reverse("shop:cart_add", args=[seeded_product.slug]))
 
     with override_settings(SHOP_ALLOWED_COUNTRIES=["GB", "IM", "JE", "GG"]):
-        client.post(reverse("shop:checkout"), VALID_CHECKOUT_CONSENTS)
+        client.post(reverse("shop:checkout"))
 
     checkout_payload = fake_stripe_checkout["created_payloads"][0]
     assert checkout_payload["shipping_address_collection"] == {"allowed_countries": ["GB", "IM", "JE", "GG"]}
@@ -699,7 +431,7 @@ def test_checkout_post_blocks_payment_when_a_download_is_unavailable(client, see
     seeded_product.save(update_fields=["download_file_path"])
     client.post(reverse("shop:cart_add", args=[seeded_product.slug]))
 
-    response = client.post(reverse("shop:checkout"), VALID_CHECKOUT_CONSENTS)
+    response = client.post(reverse("shop:checkout"))
     body = response.content.decode()
 
     assert response.status_code == 200
@@ -708,12 +440,13 @@ def test_checkout_post_blocks_payment_when_a_download_is_unavailable(client, see
     assert Order.objects.count() == 0
 
 
-def test_checkout_blocks_signed_in_owners_from_rebuying_tracks(
+def test_checkout_allows_repeat_purchase_without_account_ownership_rules(
     client,
     django_user_model,
     seeded_product: Product,
+    fake_stripe_checkout,
 ) -> None:
-    """Checkout should point signed-in owners back to their account instead of Stripe."""
+    """Legacy users can complete a new guest order for a previously purchased track."""
     user = django_user_model.objects.create_user(
         username="collector",
         email="collector@example.com",
@@ -744,20 +477,15 @@ def test_checkout_blocks_signed_in_owners_from_rebuying_tracks(
     session.save()
 
     review_response = client.get(reverse("shop:checkout"))
-    review_body = review_response.content.decode()
-    response = client.post(reverse("shop:checkout"), VALID_CHECKOUT_CONSENTS)
-    body = response.content.decode()
+    response = client.post(reverse("shop:checkout"))
+    new_order = Order.objects.exclude(pk=owned_order.pk).get()
 
     assert review_response.status_code == 200
-    assert "Already in your account" in review_body
-    assert "Go to your account" in review_body
-    assert "Continue to Stripe Checkout" not in review_body
-    assert response.status_code == 200
-    assert "Already in your account" in body
-    assert "Go to your account" in body
-    assert seeded_product.title in body
-    assert "Continue to Stripe Checkout" not in body
-    assert Order.objects.filter(status=Order.Status.PENDING).count() == 0
+    assert "Continue to Stripe Checkout" in review_response.content.decode()
+    assert response.status_code == 302
+    assert response.headers["Location"] == "https://checkout.stripe.test/cs_test_1"
+    assert new_order.user is None
+    assert new_order.status == Order.Status.PENDING
 
 
 @override_settings(
@@ -770,7 +498,7 @@ def test_success_page_confirms_paid_stripe_session_and_clears_cart(
 ) -> None:
     """The success page should verify the Stripe session before unlocking downloads."""
     client.post(reverse("shop:cart_add", args=[seeded_product.slug]))
-    client.post(reverse("shop:checkout"), VALID_CHECKOUT_CONSENTS)
+    client.post(reverse("shop:checkout"))
     order = Order.objects.get()
 
     fake_stripe_checkout["sessions"]["cs_test_1"].update(
@@ -804,72 +532,12 @@ def test_success_page_confirms_paid_stripe_session_and_clears_cart(
     assert "format=wav" not in mail.outbox[0].body
 
 
-def test_register_rejects_duplicate_email_addresses(client, django_user_model) -> None:
-    """Registration should not allow multiple accounts to share the same email address."""
-    django_user_model.objects.create_user(
-        username="existing-listener",
-        email="listener@example.com",
-        password="secret123",
-    )
-
-    response = client.post(
-        reverse("shop:register"),
-        {
-            "username": "new-listener",
-            "email": "listener@example.com",
-            "password1": "EvenSaferPass123",
-            "password2": "EvenSaferPass123",
-        },
-    )
-
-    assert response.status_code == 200
-    assert "An account with that email address already exists." in response.content.decode()
-
-
-def test_success_page_syncs_authenticated_customer_profile_from_verified_stripe_session(
-    client, django_user_model, seeded_product: Product, fake_stripe_checkout
-) -> None:
-    """Verified Stripe returns should refresh email without saving a profile name."""
-    user = django_user_model.objects.create_user(
-        username="listener",
-        email="listener@example.com",
-        password="secret123",
-    )
-    CustomerProfile.objects.create(user=user)
-    client.force_login(user)
-    client.post(reverse("shop:cart_add", args=[seeded_product.slug]))
-    client.post(reverse("shop:checkout"), VALID_CHECKOUT_CONSENTS)
-    order = Order.objects.get()
-
-    fake_stripe_checkout["sessions"]["cs_test_1"].update(
-        {
-            "status": "complete",
-            "payment_status": "paid",
-            "payment_intent": "pi_test_456",
-            "customer_details": {
-                "name": "Updated Listener",
-                "email": "updated@example.com",
-            },
-        }
-    )
-
-    response = client.get(reverse("shop:success", args=[order.pk]), {"session_id": "cs_test_1"})
-
-    order.refresh_from_db()
-    user.refresh_from_db()
-    profile = CustomerProfile.objects.get(user=user)
-    assert response.status_code == 200
-    assert order.status == Order.Status.CONFIRMED
-    assert str(profile) == "listener"
-    assert user.email == "updated@example.com"
-
-
 def test_success_page_still_allows_guest_after_webhook_confirmation(
     client, seeded_product: Product, fake_stripe_checkout
 ) -> None:
     """Webhook-confirmed guest orders should still unlock on the Stripe redirect."""
     client.post(reverse("shop:cart_add", args=[seeded_product.slug]))
-    client.post(reverse("shop:checkout"), VALID_CHECKOUT_CONSENTS)
+    client.post(reverse("shop:checkout"))
     order = Order.objects.get()
 
     fake_stripe_checkout["sessions"]["cs_test_1"].update(
@@ -918,7 +586,7 @@ def test_checkout_renders_config_error_and_deletes_pending_order(
 
     monkeypatch.setattr(shop_views, "_get_stripe_module", raise_config_error)
 
-    response = client.post(reverse("shop:checkout"), VALID_CHECKOUT_CONSENTS)
+    response = client.post(reverse("shop:checkout"))
 
     assert response.status_code == 200
     assert "Checkout is not configured yet." in response.content.decode()
@@ -936,7 +604,7 @@ def test_checkout_renders_generic_error_and_deletes_pending_order(
 
     monkeypatch.setattr(shop_views.CheckoutView, "_create_checkout_session", raise_runtime_error)
 
-    response = client.post(reverse("shop:checkout"), VALID_CHECKOUT_CONSENTS)
+    response = client.post(reverse("shop:checkout"))
     body = response.content.decode()
 
     assert response.status_code == 200
@@ -1038,10 +706,10 @@ def test_success_page_rejects_unpaid_order_without_a_verified_session(client, se
     assert response.status_code == 404
 
 
-def test_success_page_rejects_authenticated_orders_for_the_wrong_user(
+def test_legacy_account_order_is_not_unlocked_by_authentication(
     client, django_user_model, seeded_product: Product
 ) -> None:
-    """Signed-in orders should only be visible to the owning account."""
+    """An authenticated session alone should no longer authorize an order page."""
     owner = django_user_model.objects.create_user(
         username="owner",
         email="owner@example.com",
@@ -1077,10 +745,10 @@ def test_success_page_rejects_authenticated_orders_for_the_wrong_user(
     assert response.status_code == 404
 
 
-def test_success_page_allows_the_signed_in_owner_without_guest_session_state(
+def test_legacy_account_order_allows_recent_checkout_session_access(
     client, django_user_model, seeded_product: Product
 ) -> None:
-    """Signed-in owners should not need the guest-session allowlist to view their order."""
+    """Historical user-linked orders should use the same recent-session rule as guest orders."""
     owner = django_user_model.objects.create_user(
         username="owner",
         email="owner@example.com",
@@ -1105,6 +773,9 @@ def test_success_page_allows_the_signed_in_owner_without_guest_session_state(
         download_file_path=seeded_product.download_file_path,
     )
     client.force_login(owner)
+    session = client.session
+    session["shop_recent_orders"] = [order.pk]
+    session.save()
 
     response = client.get(reverse("shop:success", args=[order.pk]))
 
@@ -1150,7 +821,7 @@ def test_signed_email_download_link_allows_guest_access_without_recent_session(
     """The emailed download link should work even without the original guest session."""
     create_private_download_asset(seeded_product.download_file_path, content=b"paid file")
     client.post(reverse("shop:cart_add", args=[seeded_product.slug]))
-    client.post(reverse("shop:checkout"), VALID_CHECKOUT_CONSENTS)
+    client.post(reverse("shop:checkout"))
     order = Order.objects.get()
 
     fake_stripe_checkout["sessions"]["cs_test_1"].update(
@@ -1535,187 +1206,16 @@ def test_stripe_webhook_tolerates_checkout_events_that_fail_final_verification(
     assert order.status == Order.Status.PENDING
 
 
-def test_register_view_creates_profile_and_logs_user_in(client) -> None:
-    """Registering should create the account, attach a blank profile, and sign the user in."""
-    response = client.post(
-        reverse("shop:register"),
-        data={
-            "username": "newlistener",
-            "email": "newlistener@example.com",
-            "password1": "SuperSafePass123",
-            "password2": "SuperSafePass123",
-        },
-    )
-
-    user_model = get_user_model()
-    user = user_model.objects.get(username="newlistener")
-
-    assert response.status_code == 302
-    assert response.headers["Location"] == reverse("shop:account")
-    assert CustomerProfile.objects.filter(user=user).exists()
-    assert client.session.get("_auth_user_id") == str(user.pk)
-
-
-def test_register_page_includes_hidden_honeypot(client) -> None:
-    """The signup form should include a visually hidden trap field for simple bots."""
-    response = client.get(reverse("shop:register"))
-    body = response.content.decode()
-
-    assert response.status_code == 200
-    assert 'name="website"' in body
-    assert "shop-form-field--trap" in body
-    assert_response_is_not_cacheable(response)
-
-
-@override_settings(RECAPTCHA_SITE_KEY="site-key", RECAPTCHA_SECRET_KEY="secret-key")
-def test_register_page_renders_recaptcha_v3_hook(client) -> None:
-    """The registration form should include the invisible reCAPTCHA v3 client hook when enabled."""
-    response = client.get(reverse("shop:register"))
-    body = response.content.decode()
-
-    assert 'data-recaptcha-action="register"' in body
-    assert 'name="g-recaptcha-response"' in body
-    assert "https://www.google.com/recaptcha/api.js?render=site-key" in body
-
-
-def test_register_honeypot_blocks_bot_signup(client) -> None:
-    """Submissions that fill the hidden website field should not create an account."""
-    response = client.post(
-        reverse("shop:register"),
-        data={
-            "username": "spambot",
-            "email": "spambot@example.com",
-            "password1": "SuperSafePass123",
-            "password2": "SuperSafePass123",
-            "website": "https://spam.example",
-        },
-    )
-
-    user_model = get_user_model()
-    assert response.status_code == 200
-    assert not user_model.objects.filter(username="spambot").exists()
-    assert "Please leave this field blank." in response.content.decode()
-
-
-def test_register_rate_limit_blocks_repeated_attempts(client) -> None:
-    """Repeated account creation attempts from one caller should be rate limited."""
-    with override_settings(REGISTER_RATE_LIMIT_ATTEMPTS=1, REGISTER_RATE_LIMIT_WINDOW=300):
-        first_response = client.post(
-            reverse("shop:register"),
-            data={
-                "username": "firstlistener",
-                "email": "same@example.com",
-                "password1": "SuperSafePass123",
-                "password2": "SuperSafePass123",
-            },
-        )
-        client.logout()
-        second_response = client.post(
-            reverse("shop:register"),
-            data={
-                "username": "secondlistener",
-                "email": "same@example.com",
-                "password1": "SuperSafePass123",
-                "password2": "SuperSafePass123",
-            },
-        )
-
-    user_model = get_user_model()
-    assert first_response.status_code == 302
-    assert second_response.status_code == 200
-    assert user_model.objects.filter(username="firstlistener").exists()
-    assert not user_model.objects.filter(username="secondlistener").exists()
-    assert "Too many account creation attempts" in second_response.content.decode()
-
-
-@override_settings(RECAPTCHA_SITE_KEY="site-key", RECAPTCHA_SECRET_KEY="secret-key")
-def test_register_blocks_failed_recaptcha(client, django_user_model, monkeypatch) -> None:
-    """Registration should not create accounts when reCAPTCHA verification fails."""
-    monkeypatch.setattr("shop.views.verify_recaptcha_request", lambda request, expected_action: False)
-
-    response = client.post(
-        reverse("shop:register"),
-        data={
-            "username": "blockedlistener",
-            "email": "blockedlistener@example.com",
-            "password1": "SuperSafePass123",
-            "password2": "SuperSafePass123",
-            "g-recaptcha-response": "bad-token",
-        },
-    )
-
-    assert response.status_code == 200
-    assert "We could not verify this account creation attempt." in response.content.decode()
-    assert not django_user_model.objects.filter(username="blockedlistener").exists()
-
-
-def test_account_requires_authentication(client) -> None:
-    """The account dashboard should redirect anonymous visitors to login."""
-    response = client.get(reverse("shop:account"))
-
-    assert response.status_code == 302
-    assert response.headers["Location"].startswith(reverse("shop:login"))
-
-
-def test_account_lists_completed_order_downloads(client, django_user_model, seeded_product: Product) -> None:
-    """The account page should show a logged-in user's previous download links."""
-    user = django_user_model.objects.create_user(
-        username="collector",
-        email="collector@example.com",
-        password="secret123",
-    )
-    CustomerProfile.objects.create(user=user)
-    order = Order.objects.create(
-        user=user,
-        full_name="Collector",
-        email="collector@example.com",
-        subtotal=seeded_product.price,
-        total=seeded_product.price,
-    )
-    OrderItem.objects.create(
-        order=order,
-        product=seeded_product,
-        title_snapshot=seeded_product.title,
-        artist_snapshot=seeded_product.artist_name,
-        meta_snapshot=seeded_product.meta,
-        price_snapshot=seeded_product.price,
-        art_path_snapshot=seeded_product.art_path,
-        art_alt_snapshot=seeded_product.art_alt,
-        download_file_path=seeded_product.download_file_path,
-    )
-    client.force_login(user)
-
-    response = client.get(reverse("shop:account"))
-    body = response.content.decode()
-
-    assert response.status_code == 200
-    assert "collector" in body
-    assert f"Order #{order.id}" in body
-    assert seeded_product.title in body
-    assert reverse("shop:download", args=[order.items.get().pk]) in body
-    assert "Download MP3" in body
-    assert "Download WAV" not in body
-    assert_response_is_not_cacheable(response)
-
-
 def test_private_shop_pages_are_not_cacheable(
     client,
-    django_user_model,
     seeded_product: Product,
     create_private_download_asset,
 ) -> None:
-    """Browsers should not retain authenticated checkout, account, success, or download responses."""
+    """Browsers should not retain checkout, success, or download responses."""
     create_private_download_asset(seeded_product.download_file_path, content=b"private bytes")
-    user = django_user_model.objects.create_user(
-        username="collector",
-        email="collector@example.com",
-        password="secret123",
-    )
-    CustomerProfile.objects.create(user=user)
     order = Order.objects.create(
-        user=user,
-        full_name="Collector",
-        email="collector@example.com",
+        full_name="Guest Buyer",
+        email="guest@example.com",
         subtotal=seeded_product.price,
         total=seeded_product.price,
     )
@@ -1730,19 +1230,18 @@ def test_private_shop_pages_are_not_cacheable(
         art_alt_snapshot=seeded_product.art_alt,
         download_file_path=seeded_product.download_file_path,
     )
-    client.force_login(user)
     session = client.session
     session["shop_cart"] = [seeded_product.slug]
+    session["shop_recent_orders"] = [order.pk]
     session.save()
 
     responses = [
         client.get(reverse("shop:checkout")),
-        client.get(reverse("shop:account")),
         client.get(reverse("shop:success", args=[order.pk])),
         client.get(reverse("shop:download", args=[item.pk])),
     ]
 
-    assert [response.status_code for response in responses] == [200, 200, 200, 200]
+    assert [response.status_code for response in responses] == [200, 200, 200]
     for response in responses:
         assert_response_is_not_cacheable(response)
 
@@ -1785,90 +1284,13 @@ def test_guest_download_requires_recent_session_order(
     assert wav_format_response.status_code == 404
 
 
-def test_account_owner_can_download_private_file(
-    client, django_user_model, seeded_product: Product, create_private_download_asset
-) -> None:
-    """Authenticated owners should be able to fetch their private downloads."""
-    create_private_download_asset(seeded_product.download_file_path, content=b"private bytes")
-    user = django_user_model.objects.create_user(
-        username="collector",
-        email="collector@example.com",
-        password="secret123",
-    )
-    order = Order.objects.create(
-        user=user,
-        full_name="Collector",
-        email="collector@example.com",
-        subtotal=seeded_product.price,
-        total=seeded_product.price,
-    )
-    item = OrderItem.objects.create(
-        order=order,
-        product=seeded_product,
-        title_snapshot=seeded_product.title,
-        artist_snapshot=seeded_product.artist_name,
-        meta_snapshot=seeded_product.meta,
-        price_snapshot=seeded_product.price,
-        art_path_snapshot=seeded_product.art_path,
-        art_alt_snapshot=seeded_product.art_alt,
-        download_file_path=seeded_product.download_file_path,
-    )
-    client.force_login(user)
-
-    response = client.get(reverse("shop:download", args=[item.pk]))
-
-    assert response.status_code == 200
-    assert response.get("Content-Disposition", "").startswith("attachment;")
-
-
-def test_account_owner_can_download_bundled_static_file_when_private_storage_is_unset(
-    client, django_user_model, seeded_product: Product
-) -> None:
-    """Authenticated owners should still receive repo-tracked audio files when no private store is configured."""
-    user = django_user_model.objects.create_user(
-        username="collector",
-        email="collector@example.com",
-        password="secret123",
-    )
-    order = Order.objects.create(
-        user=user,
-        full_name="Collector",
-        email="collector@example.com",
-        subtotal=seeded_product.price,
-        total=seeded_product.price,
-    )
-    item = OrderItem.objects.create(
-        order=order,
-        product=seeded_product,
-        title_snapshot=seeded_product.title,
-        artist_snapshot=seeded_product.artist_name,
-        meta_snapshot=seeded_product.meta,
-        price_snapshot=seeded_product.price,
-        art_path_snapshot=seeded_product.art_path,
-        art_alt_snapshot=seeded_product.art_alt,
-        download_file_path=seeded_product.download_file_path,
-    )
-    client.force_login(user)
-
-    response = client.get(reverse("shop:download", args=[item.pk]))
-
-    assert response.status_code == 200
-    assert response.get("Content-Disposition", "").startswith("attachment;")
-
-
 def test_private_download_route_redirects_to_presigned_r2_url(
-    client, django_user_model, seeded_product: Product, monkeypatch: pytest.MonkeyPatch
+    client, seeded_product: Product, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Authorized download requests should redirect to a short-lived R2 URL when configured."""
-    user = django_user_model.objects.create_user(
-        username="collector",
-        email="collector@example.com",
-        password="secret123",
-    )
     order = Order.objects.create(
-        user=user,
-        full_name="Collector",
-        email="collector@example.com",
+        full_name="Guest Buyer",
+        email="guest@example.com",
         subtotal=seeded_product.price,
         total=seeded_product.price,
     )
@@ -1883,7 +1305,9 @@ def test_private_download_route_redirects_to_presigned_r2_url(
         art_alt_snapshot=seeded_product.art_alt,
         download_file_path=seeded_product.download_file_path,
     )
-    client.force_login(user)
+    session = client.session
+    session["shop_recent_orders"] = [order.pk]
+    session.save()
 
     class FakeS3Client:
         def generate_presigned_url(self, operation, Params, ExpiresIn):  # noqa: N803 - boto shape

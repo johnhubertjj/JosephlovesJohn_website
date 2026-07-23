@@ -55,6 +55,8 @@ def _download_link(request, item: OrderItem) -> str:
 
 def _download_links(request, item: OrderItem) -> list[tuple[str, str]]:
     """Return all absolute emailed download URLs for a purchased item."""
+    if item.line_type != OrderItem.LineType.DOWNLOAD:
+        return []
     return [("MP3", _download_link(request, item))]
 
 
@@ -69,28 +71,55 @@ def send_order_confirmation_email(request, order: Order) -> bool:
             order.confirmation_email_sent_at = locked_order.confirmation_email_sent_at
             return False
 
+        has_downloads = any(item.line_type == OrderItem.LineType.DOWNLOAD for item in locked_order.items.all())
+        has_merch = any(item.line_type == OrderItem.LineType.MERCH for item in locked_order.items.all())
+        if has_downloads and has_merch:
+            order_note = "has been confirmed. Your download links are below, and your merch order is recorded."
+            subject = f"Your JosephlovesJohn order #{locked_order.pk}"
+        elif has_downloads:
+            order_note = "has been confirmed and your download links are ready below."
+            subject = f"Your JosephlovesJohn downloads for order #{locked_order.pk}"
+        else:
+            order_note = "has been confirmed and your merch order is recorded."
+            subject = f"Your JosephlovesJohn merch order #{locked_order.pk}"
+
         lines = [
             f"Hello {locked_order.full_name or 'there'},",
             "",
             "Thanks for your order from JosephlovesJohn.",
-            f"Order #{locked_order.pk} has been confirmed and your download links are ready below.",
+            f"Order #{locked_order.pk} {order_note}",
             "",
         ]
         for item in locked_order.items.all():
             lines.append(f"- {item.title_snapshot}")
             for label, link in _download_links(request, item):
                 lines.append(f"  {label}: {link}")
+            if item.line_type == OrderItem.LineType.MERCH:
+                lines.append(f"  {item.meta_snapshot}")
 
+        if has_merch:
+            lines.extend(
+                [
+                    "",
+                    "Physical merch is currently available for UK delivery only.",
+                ]
+            )
+        if has_downloads:
+            lines.extend(
+                [
+                    "",
+                    "Download links stay active for 30 days from the email date.",
+                ]
+            )
         lines.extend(
             [
                 "",
-                "These links stay active for 30 days from the email date.",
                 f"If you need any help, email {settings.BUSINESS_CONTACT_EMAIL}.",
             ]
         )
 
         email_message = EmailMessage(
-            subject=f"Your JosephlovesJohn downloads for order #{locked_order.pk}",
+            subject=subject,
             body="\n".join(lines),
             from_email=settings.DEFAULT_FROM_EMAIL,
             to=[locked_order.email],

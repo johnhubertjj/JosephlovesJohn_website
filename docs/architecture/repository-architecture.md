@@ -6,7 +6,7 @@ If you want the short version:
 
 - `josephlovesjohn_site/` is the Django project shell: settings, root URLs, shared helpers.
 - `main_site/` renders the artist site and legal/contact pages.
-- `shop/` owns cart, checkout, orders, accounts, downloads, and Stripe integration.
+- `shop/` owns cart, guest checkout, orders, downloads, and Stripe integration.
 - `mastering/` is a separate routed microsite.
 - `templates/` and `static/` hold most of the user-facing HTML, CSS, and JS.
 - `tests/` is the best place to confirm expected behaviour.
@@ -143,8 +143,8 @@ For the detailed checkout sequence, see [shop-flow.md](/Users/johnjoseph/Pycharm
 
 ```mermaid
 flowchart LR
-    Models["Database models<br>HeaderSocialLink, PrimaryNavItem, GigPhoto, AlbumArt, AnimationAsset, Product, CustomerProfile, Order, OrderItem"]
-    Sessions["Django session<br>cart contents, recent order ids, auth state"]
+    Models["Database models<br>HeaderSocialLink, PrimaryNavItem, GigPhoto, AlbumArt, AnimationAsset, Product, Order, OrderItem"]
+    Sessions["Django session<br>cart contents, recent order ids"]
     Templates["Template context<br>analytics + cart_summary + per-view data"]
     Browser["Browser state<br>open section, modal state, cookie preference"]
     Services["Service state<br>Stripe sessions, email links, presigned downloads"]
@@ -190,7 +190,7 @@ If you want to really internalise the repository rather than just skim it:
 5. Repeat for:
    `contact form`
    `legal pages`
-   `account/login/reset`
+   guest `checkout/success/download`
    `mastering-services/`
 
 Once you can do that from memory for those flows, you effectively understand the repo.

@@ -15,8 +15,27 @@
             </li>
         {% endfor %}
     </ul>
-    <div class="shop-order-total">
-        <span>Total</span>
-        <strong>{{ total_display }}</strong>
-    </div>
+    {% if subtotal_display %}
+        <div class="shop-order-totals">
+            <div class="shop-order-total-row">
+                <span>Subtotal</span>
+                <strong>{{ subtotal_display }}</strong>
+            </div>
+            {% if has_shipping %}
+                <div class="shop-order-total-row">
+                    <span>UK shipping</span>
+                    <strong>{{ shipping_display }}</strong>
+                </div>
+            {% endif %}
+            <div class="shop-order-total-row shop-order-total-row--grand">
+                <span>Total</span>
+                <strong>{{ total_display }}</strong>
+            </div>
+        </div>
+    {% else %}
+        <div class="shop-order-total">
+            <span>Total</span>
+            <strong>{{ total_display }}</strong>
+        </div>
+    {% endif %}
 </section>

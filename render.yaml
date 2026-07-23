@@ -128,10 +128,6 @@ services:
         sync: false
       - key: PRIVATE_PREVIEWS_URL_EXPIRY
         value: "900"
-      - key: REGISTER_RATE_LIMIT_ATTEMPTS
-        value: "5"
-      - key: REGISTER_RATE_LIMIT_WINDOW
-        value: "3600"
       - key: SITE_CONTENT_CACHE_TTL
         value: "300"
       - key: CART_SUMMARY_CACHE_TTL

@@ -134,45 +134,6 @@ def test_music_share_modal_supports_copy_dialog_interaction_and_escape(browser_p
     )
 
 
-def test_music_route_auth_entry_only_shows_while_music_section_is_active(browser_page, live_server) -> None:
-    """Anonymous auth links should appear on the music section and hide when the hash leaves music."""
-    browser_page.goto(_route_url(live_server, "main_site:music"), wait_until="load")
-    browser_page.wait_for_selector("article#music.active")
-
-    auth_entry = browser_page.locator("[data-music-auth-entry]")
-    assert auth_entry.is_visible()
-    assert auth_entry.get_by_role("link", name="Log in").is_visible()
-    assert auth_entry.get_by_role("link", name="Create account").is_visible()
-
-    browser_page.evaluate("window.location.hash = 'intro';")
-    browser_page.wait_for_function(
-        """
-        () => {
-            const entry = document.querySelector('[data-music-auth-entry]');
-            return !!entry && entry.classList.contains('is-hidden');
-        }
-        """
-    )
-
-
-def test_home_route_reveals_music_auth_entry_when_music_article_opens(browser_page, live_server) -> None:
-    """Opening the music article from the home shell should reveal the auth entry."""
-    browser_page.goto(_route_url(live_server, "main_site:main"), wait_until="load")
-    auth_entry = browser_page.locator("[data-music-auth-entry]")
-
-    assert "is-hidden" in (auth_entry.get_attribute("class") or "")
-    browser_page.evaluate("window.location.hash = 'music';")
-    browser_page.wait_for_selector("article#music.active")
-    browser_page.wait_for_function(
-        """
-        () => {
-            const entry = document.querySelector('[data-music-auth-entry]');
-            return !!entry && !entry.classList.contains('is-hidden');
-        }
-        """
-    )
-
-
 def test_malformed_section_hash_normalizes_to_a_real_article(browser_page, live_server) -> None:
     """Malformed hashes should be normalized so the shell opens the intended article cleanly."""
     browser_page.goto(_route_url(live_server, "main_site:main") + "#contact/music", wait_until="load")
@@ -246,6 +207,45 @@ def test_music_cart_modal_supports_add_remove_and_checkout(browser_page, live_se
     browser_page.wait_for_function("document.getElementById('floating-cart-button').classList.contains('is-hidden')")
 
 
+def test_music_cart_survives_safari_request_and_analytics_errors(browser_page, live_server) -> None:
+    """Safari should use its compatible cart transport and ignore optional analytics failures."""
+    browser_page.goto(_route_url(live_server, "main_site:music"), wait_until="load")
+    browser_page.wait_for_selector("article#music.active")
+
+    dialogs: list[str] = []
+
+    def dismiss_dialog(dialog) -> None:
+        dialogs.append(dialog.message)
+        dialog.dismiss()
+
+    browser_page.on("dialog", dismiss_dialog)
+    browser_page.evaluate(
+        """
+        document.body.classList.add("is-safari-browser");
+        window.fetch = function () {
+            throw new SyntaxError("The string did not match the expected pattern.");
+        };
+        window.siteAnalytics = {
+            track: function () {
+                throw new SyntaxError("The string did not match the expected pattern.");
+            }
+        };
+        """
+    )
+
+    browser_page.locator(".music-buy-trigger").first.click()
+
+    cart_modal = browser_page.locator("#music-cart-modal")
+    cart_modal.wait_for()
+    assert cart_modal.get_attribute("aria-hidden") == "false"
+    assert browser_page.locator("[data-cart-count]").first.inner_text().strip() == "1"
+    assert browser_page.locator(".music-cart-item").count() == 1
+
+    browser_page.locator(".music-cart-remove").click()
+    browser_page.wait_for_function("document.querySelectorAll('.music-cart-item').length === 0")
+    assert dialogs == []
+
+
 def test_music_purchase_path_reaches_checkout_and_cart_persists(browser_page, live_server) -> None:
     """Adding a track from the music page should reach checkout and keep the cart intact on return."""
     browser_page.goto(_route_url(live_server, "main_site:music"), wait_until="load")
@@ -259,7 +259,7 @@ def test_music_purchase_path_reaches_checkout_and_cart_persists(browser_page, li
 
     assert browser_page.locator("h1").inner_text().strip().lower() == "secure checkout"
     assert first_title in browser_page.locator(".shop-order-item").first.inner_text()
-    assert browser_page.locator("[data-checkout-submit]").is_disabled()
+    assert browser_page.locator("[data-checkout-submit]").is_enabled()
 
     browser_page.goto(_route_url(live_server, "main_site:music"), wait_until="load")
     browser_page.wait_for_selector("article#music.active")
@@ -304,85 +304,6 @@ def test_art_lightbox_supports_backdrop_and_escape_close(browser_page, live_serv
     browser_page.wait_for_function(
         "document.getElementById('art-lightbox').getAttribute('aria-hidden') === 'true'"
     )
-
-
-@override_settings(
-    EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend",
-    DEFAULT_FROM_EMAIL="sales@josephlovesjohn.com",
-)
-def test_shop_register_and_login_flows(browser_page, live_server) -> None:
-    """Registration and returning-login flows should work in a real browser."""
-    browser_page.goto(_route_url(live_server, "shop:register"), wait_until="load")
-    browser_page.locator('input[name="username"]').fill("browserlistener")
-    browser_page.locator('input[name="email"]').fill("browserlistener@example.com")
-    browser_page.locator('input[name="password1"]').fill("SuperSafePass123")
-    browser_page.locator('input[name="password2"]').fill("SuperSafePass123")
-    browser_page.locator('button[type="submit"]').click()
-    browser_page.wait_for_url("**/shop/account/")
-
-    assert browser_page.locator("h1").inner_text().strip().lower() == "your account"
-    assert "browserlistener" in browser_page.content()
-
-    browser_page.locator('form[action="/shop/logout/"] button[type="submit"]').click()
-    browser_page.wait_for_url("**/music/**")
-
-    browser_page.goto(_route_url(live_server, "shop:login"), wait_until="load")
-    browser_page.locator('input[name="username"]').fill("browserlistener")
-    browser_page.locator('input[name="password"]').fill("wrong-password")
-    browser_page.locator('button[type="submit"]').click()
-    assert browser_page.locator(".shop-field-error").last.inner_text().strip() == "That password is incorrect."
-
-    browser_page.locator('input[name="password"]').fill("SuperSafePass123")
-    browser_page.locator('button[type="submit"]').click()
-    browser_page.wait_for_url("**/shop/account/")
-    assert "browserlistener" in browser_page.content()
-
-
-@override_settings(
-    EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend",
-    DEFAULT_FROM_EMAIL="sales@josephlovesjohn.com",
-)
-def test_shop_password_reset_flow(browser_page, live_server, django_user_model) -> None:
-    """The forgot-password journey should email a reset link and accept the new password."""
-    mail.outbox.clear()
-    django_user_model.objects.create_user(
-        username="resetlistener",
-        email="resetlistener@example.com",
-        password="OldPass123",
-    )
-
-    browser_page.goto(_route_url(live_server, "shop:login"), wait_until="load")
-    browser_page.locator('a[href="/shop/password-reset/"]').click()
-    browser_page.wait_for_url("**/shop/password-reset/")
-    browser_page.locator('input[name="email"]').fill("resetlistener@example.com")
-    browser_page.locator('button[type="submit"]').click()
-    browser_page.wait_for_url("**/shop/password-reset/done/")
-
-    assert "Check your email" in browser_page.content()
-    assert len(mail.outbox) == 1
-
-    match = re.search(
-        r"(?P<url>https?://[^\s]+/shop/reset/[^/\s]+/[^/\s]+/)",
-        mail.outbox[0].body,
-    )
-    assert match is not None
-
-    reset_url = urlsplit(match.group("url"))
-    browser_page.goto(f"{live_server.url}{reset_url.path}", wait_until="load")
-    browser_page.locator('input[name="new_password1"]').fill("EvenSaferPass456")
-    browser_page.locator('input[name="new_password2"]').fill("EvenSaferPass456")
-    browser_page.locator('button[type="submit"]').click()
-    browser_page.wait_for_url("**/shop/reset/complete/")
-
-    assert "Password updated" in browser_page.content()
-
-    browser_page.get_by_role("link", name="Return to login").click()
-    browser_page.wait_for_url("**/shop/login/")
-    browser_page.locator('input[name="username"]').fill("resetlistener")
-    browser_page.locator('input[name="password"]').fill("EvenSaferPass456")
-    browser_page.locator('button[type="submit"]').click()
-    browser_page.wait_for_url("**/shop/account/")
-    assert "resetlistener@example.com" in browser_page.content()
 
 
 @override_settings(
@@ -447,15 +368,14 @@ def test_paid_checkout_success_page_sends_email_and_allows_download_via_signed_l
     browser_page.locator("[data-cart-checkout]").click()
     browser_page.wait_for_url("**/shop/checkout/")
 
-    browser_page.locator("#id_accept_terms").check()
-    browser_page.locator("#id_confirm_uk_customer").check()
     browser_page.locator("[data-checkout-submit]").click()
     browser_page.wait_for_function("window.location.pathname.includes('/shop/success/')")
     browser_page.wait_for_load_state("load")
 
     assert browser_page.locator("h1").inner_text().strip().lower() == "order confirmed"
     assert browser_page.locator(".shop-inline-note").inner_text().strip() == (
-        "A download email has been sent to browserbuyer@example.com."
+        "A confirmation email with time-limited download links has been sent to "
+        "browserbuyer@example.com. No account or activation is required."
     )
     assert chosen_title.lower() in browser_page.locator(".shop-download-list").inner_text().lower()
     assert browser_page.locator(".shop-download-list .button").first.is_visible()

@@ -9,9 +9,9 @@ flowchart LR
     Browser["Browser"]
     URLs["URL router<br>/ /shop/ /mastering-services/"]
     MainViews["main_site views<br>build one-page site context"]
-    ShopViews["shop views<br>cart, checkout, account, downloads"]
+    ShopViews["shop views<br>cart, guest checkout, downloads"]
     MainModels["main_site models<br>nav links, gig photos, album art, animations"]
-    ShopModels["shop models<br>Product, Order, OrderItem, CustomerProfile"]
+    ShopModels["shop models<br>Product, Order, OrderItem"]
     Session["Session store<br>shop_cart, shop_recent_orders"]
     Templates["Django templates<br>site.html, shop/*.html"]
     ThemeJS["Theme JS<br>static/assets/js/main.js"]
@@ -48,7 +48,7 @@ flowchart TD
     RecentOrders["Session key: shop_recent_orders<br>guest access allow-list"]
     ProductTable["Database: Product"]
     OrderTables["Database: Order + OrderItem"]
-    ProfileTable["Database: CustomerProfile"]
+    LegacyProfiles["Database: legacy CustomerProfile rows<br>not used by customer checkout"]
     ContentTables["Database: HeaderSocialLink, PrimaryNavItem, GigPhoto, AlbumArt, AnimationAsset"]
     Stripe["Stripe session state"]
     EmailTokens["Signed email access tokens<br>30-day download links"]
@@ -57,7 +57,7 @@ flowchart TD
     CookieState --> DOM
     CartSession --> ProductTable
     ProductTable --> OrderTables
-    OrderTables --> ProfileTable
+    OrderTables -. historical data only .-> LegacyProfiles
     OrderTables <-->|session_id + webhook| Stripe
     RecentOrders --> OrderTables
     EmailTokens --> OrderTables
@@ -95,11 +95,11 @@ flowchart TD
     X --> Y{"Payment outcome"}
     Y -- Canceled --> Z["Return to /shop/checkout/?canceled=1 with cart intact"]
     Y -- Paid --> AA["Webhook and/or success page verify payment"]
-    AA --> AB["Order marked confirmed and customer details synced"]
+    AA --> AB["Order marked confirmed and Stripe customer details saved"]
     AB --> AC["Send confirmation email with signed download links once"]
     AC --> AD["Session cart cleared and recent guest order remembered"]
     AD --> AE["Success page shows protected download links"]
-    AE --> AF["Download allowed by account, recent session, or signed email token"]
+    AE --> AF["Download allowed by recent session or signed email token"]
 ```
 
 ## Checkout Sequence
@@ -118,7 +118,6 @@ sequenceDiagram
     participant Stripe as Stripe Checkout
     participant Webhook as StripeWebhookView
     participant Success as OrderSuccessView
-    participant Profile as CustomerProfile
     participant Email as shop.emails helpers
     participant DownloadView as OrderDownloadView
 
@@ -157,10 +156,7 @@ sequenceDiagram
         Success->>Order: load order + verify access rules
         Success->>Stripe: retrieve checkout session
         Stripe-->>Success: complete + paid + customer details
-        Success->>Order: mark_paid()
-        opt Logged-in order
-            Success->>Profile: sync full_name and email
-        end
+        Success->>Order: mark_paid() and save Stripe customer details
         Success->>Email: send_order_confirmation_email()
         Success->>Cart: clear_cart()
         Success->>Cart: remember order id in shop_recent_orders
@@ -200,13 +196,6 @@ classDiagram
         +art_url
         +preview_mp3_url
         +download_url
-    }
-
-    class CustomerProfile {
-        +user
-        +full_name
-        +marketing_opt_in
-        +updated_at
     }
 
     class Order {
@@ -267,19 +256,16 @@ classDiagram
     class OrderSuccessView
     class OrderDownloadView
     class StripeWebhookView
-    class AccountView
     class cart_add
     class cart_remove
 
     Order "1" --> "*" OrderItem
     Product "1" --> "*" OrderItem
-    CustomerProfile --> "1" Order : via authenticated user
     CheckoutView ..> CartHelpers
     CheckoutView ..> DownloadHelpers
     CheckoutView ..> Order
     CheckoutView ..> Stripe
     OrderSuccessView ..> Order
-    OrderSuccessView ..> CustomerProfile
     OrderSuccessView ..> EmailHelpers
     OrderSuccessView ..> Stripe
     OrderDownloadView ..> Order
@@ -287,7 +273,6 @@ classDiagram
     OrderDownloadView ..> EmailHelpers
     StripeWebhookView ..> Order
     StripeWebhookView ..> EmailHelpers
-    AccountView ..> Order
     cart_add ..> Product
     cart_add ..> CartHelpers
     cart_remove ..> Product
@@ -298,7 +283,8 @@ classDiagram
 
 - There is no front-end store library here. The main "stores" are Django sessions, the database, and the DOM.
 - `shop_cart` is a session-backed list of product slugs. It is not a quantity-based basket.
-- `shop_recent_orders` is a session-backed allow-list so guest users can revisit their own success page and downloads.
+- `shop_recent_orders` is a session-backed allow-list so customers can revisit their own success page and downloads.
+- Customer accounts are not offered. Checkout always creates an order with no user attached; Stripe supplies the name and email after payment.
 - The site is mostly server-rendered. Django builds HTML first, then JavaScript enhances that HTML.
 - `static/assets/js/main.js` is the HTML5 UP shell controller. It handles hash-based article switching, header/footer visibility, top-nav docking, and the mastering-link transition.
 - `static/main_site/js/site.js` handles custom UI enhancements: lazy-loading the signup embed, audio player setup, share modal behavior, and the art lightbox.

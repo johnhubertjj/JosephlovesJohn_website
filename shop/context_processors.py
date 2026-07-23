@@ -2,7 +2,7 @@
 
 from .cart import build_cart_summary, empty_cart_summary
 
-_CART_TEMPLATE_NAMES = {"main", "intro", "music", "art", "contact"}
+_CART_TEMPLATE_NAMES = {"main", "intro", "music", "merch", "art", "contact"}
 
 
 def cart_summary(request):

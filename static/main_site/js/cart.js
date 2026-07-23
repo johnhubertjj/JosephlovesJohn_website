@@ -11,8 +11,8 @@
     var dialog = modal.querySelector(".music-cart-dialog");
     var closeButtons = modal.querySelectorAll("[data-cart-close]");
     var checkoutButton = modal.querySelector("[data-cart-checkout]");
-    var ownershipNote = modal.querySelector("[data-cart-ownership-note]");
     var subtotalValue = modal.querySelector("[data-cart-subtotal]");
+    var totalValue = modal.querySelector("[data-cart-total]");
     var itemList = modal.querySelector("[data-cart-items]");
     var emptyState = modal.querySelector("[data-cart-empty]");
     var countTargets = document.querySelectorAll("[data-cart-count]");
@@ -43,13 +43,17 @@
             return;
         }
 
-        window.siteAnalytics.track("Add to Cart", {
-            props: {
-                slug: button.getAttribute("data-cart-item-slug") || "",
-                title: button.getAttribute("data-cart-item-title") || "",
-                price_gbp: button.getAttribute("data-cart-item-price") || ""
-            }
-        });
+        try {
+            window.siteAnalytics.track("Add to Cart", {
+                props: {
+                    slug: button.getAttribute("data-cart-item-slug") || "",
+                    title: button.getAttribute("data-cart-item-title") || "",
+                    price_gbp: button.getAttribute("data-cart-item-price") || ""
+                }
+            });
+        } catch (error) {
+            // Optional analytics must never interrupt a successful cart action.
+        }
     }
 
     function getCsrfToken() {
@@ -79,7 +83,7 @@
         itemList.innerHTML = items
             .map(function (item) {
                 return [
-                    '<li class="music-cart-item" data-cart-slug="' + escapeHtml(item.slug) + '">',
+                    '<li class="music-cart-item" data-cart-key="' + escapeHtml(item.key || item.slug) + '">',
                     '<img src="' + escapeHtml(item.art_url) + '" alt="' + escapeHtml(item.art_alt || item.title) + '">',
                     '<div class="music-cart-item-copy">',
                     '<strong>' + escapeHtml(item.title) + '</strong>',
@@ -98,7 +102,9 @@
         if (subtotalValue) {
             subtotalValue.textContent = summary.subtotal_display || "£0.00";
         }
-
+        if (totalValue) {
+            totalValue.textContent = summary.total_display || summary.subtotal_display || "£0.00";
+        }
         countTargets.forEach(function (target) {
             target.textContent = String(summary.item_count || 0);
         });
@@ -112,14 +118,8 @@
 
         if (checkoutButton) {
             checkoutButton.setAttribute("href", summary.checkout_url || checkoutButton.getAttribute("href") || "#");
-            checkoutButton.classList.toggle("is-disabled", !!summary.is_empty || !!summary.has_owned_items);
-            checkoutButton.classList.toggle("is-hidden", !!summary.has_owned_items);
-            checkoutButton.setAttribute("aria-disabled", (summary.is_empty || summary.has_owned_items) ? "true" : "false");
-        }
-
-        if (ownershipNote) {
-            ownershipNote.textContent = summary.ownership_message || "";
-            ownershipNote.classList.toggle("is-hidden", !summary.has_owned_items);
+            checkoutButton.classList.toggle("is-disabled", !!summary.is_empty);
+            checkoutButton.setAttribute("aria-disabled", summary.is_empty ? "true" : "false");
         }
     }
 
@@ -150,35 +150,109 @@
         }
     }
 
-    function returnToMusicView() {
-        if (window.location.pathname !== musicUrl) {
-            window.location.href = musicUrl;
-            return;
-        }
-
-        if (window.location.hash !== "#music") {
+    function returnToShopView() {
+        if (window.location.pathname === musicUrl && window.location.hash !== "#music") {
             window.location.hash = "music";
+            return;
         }
     }
 
-    function postJson(url) {
+    function createCartError(payload, fallbackMessage) {
+        var error = new Error(payload && payload.message ? payload.message : fallbackMessage);
+        error.payload = payload || null;
+        return error;
+    }
+
+    function postJsonWithFetch(url, csrfToken) {
         return fetch(url, {
             method: "POST",
             headers: {
-                "X-CSRFToken": getCsrfToken(),
+                "X-CSRFToken": csrfToken,
                 "X-Requested-With": "XMLHttpRequest"
             },
             credentials: "same-origin"
         }).then(function (response) {
             return response.json().then(function (payload) {
                 if (!response.ok) {
-                    var error = new Error(payload.message || "Cart request failed");
-                    error.payload = payload;
-                    throw error;
+                    throw createCartError(payload, "Cart request failed");
                 }
                 return payload;
             });
         });
+    }
+
+    function postJsonWithXhr(url, csrfToken) {
+        return new Promise(function (resolve, reject) {
+            var request = new XMLHttpRequest();
+
+            try {
+                request.open("POST", url, true);
+                request.setRequestHeader("X-CSRFToken", csrfToken);
+                request.setRequestHeader("X-Requested-With", "XMLHttpRequest");
+            } catch (error) {
+                reject(error);
+                return;
+            }
+
+            request.onload = function () {
+                var payload;
+
+                try {
+                    payload = JSON.parse(request.responseText || "{}");
+                } catch (error) {
+                    reject(new Error("Cart returned an invalid response."));
+                    return;
+                }
+
+                if (request.status < 200 || request.status >= 300) {
+                    reject(createCartError(payload, "Cart request failed"));
+                    return;
+                }
+
+                resolve(payload);
+            };
+            request.onerror = function () {
+                reject(new Error("Cart request failed"));
+            };
+            request.onabort = function () {
+                reject(new Error("Cart request was canceled"));
+            };
+            request.send();
+        });
+    }
+
+    function postJson(url) {
+        var csrfToken = getCsrfToken();
+        var useSafariTransport = document.body.classList.contains("is-safari-browser");
+
+        if (useSafariTransport) {
+            return postJsonWithXhr(url, csrfToken);
+        }
+
+        return postJsonWithFetch(url, csrfToken);
+    }
+
+    function addButtonToCart(button, url) {
+        if (!url || button.disabled) {
+            return;
+        }
+
+        button.disabled = true;
+        postJson(url)
+            .then(function (summary) {
+                applySummary(summary);
+                trackAddToCart(button);
+                openModal(button);
+            })
+            .catch(function (error) {
+                if (error && error.payload) {
+                    applySummary(error.payload);
+                }
+                window.alert(error && error.message ? error.message : "Something went wrong adding that item. Please try again.");
+            })
+            .finally(function () {
+                button.disabled = false;
+            });
     }
 
     floatingButton.addEventListener("click", function (event) {
@@ -199,7 +273,7 @@
         event.stopPropagation();
         if (event.target === modal || event.target.hasAttribute("data-cart-close")) {
             closeModal();
-            returnToMusicView();
+            returnToShopView();
         }
     });
 
@@ -251,7 +325,7 @@
                 }
             })
             .catch(function () {
-                window.alert("Something went wrong removing that song. Please try again.");
+                window.alert("Something went wrong removing that item. Please try again.");
             });
     });
 
@@ -259,27 +333,7 @@
         button.addEventListener("click", function (event) {
             event.preventDefault();
             event.stopPropagation();
-            var url = button.getAttribute("data-cart-add-url");
-            if (!url) {
-                return;
-            }
-
-            button.disabled = true;
-            postJson(url)
-                .then(function (summary) {
-                    applySummary(summary);
-                    trackAddToCart(button);
-                    openModal(button);
-                })
-                .catch(function (error) {
-                    if (error && error.payload) {
-                        applySummary(error.payload);
-                    }
-                    window.alert(error && error.message ? error.message : "Something went wrong adding that song. Please try again.");
-                })
-                .finally(function () {
-                    button.disabled = false;
-                });
+            addButtonToCart(button, button.getAttribute("data-cart-add-url"));
         });
     });
 })();

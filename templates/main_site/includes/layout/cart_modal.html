@@ -13,16 +13,16 @@
         <header class="music-cart-header">
             <p class="music-cart-kicker">Cart</p>
             <h3 id="music-cart-title">Your selections</h3>
-            <p class="music-cart-copy">Review songs here, then continue to the dedicated checkout page to finish the order.</p>
+            <p class="music-cart-copy">Review your order here, then continue to the dedicated checkout page to finish on Stripe.</p>
         </header>
 
         <div class="music-cart-empty{% if not cart_summary.is_empty %} is-hidden{% endif %}" data-cart-empty>
-            <p>Your cart is empty. Add a song from the music section to start building the order.</p>
+            <p>Your cart is empty. Add a music download to start building the order.</p>
         </div>
 
         <ul class="music-cart-items" data-cart-items>
             {% for item in cart_summary.items %}
-                <li class="music-cart-item" data-cart-slug="{{ item.slug }}">
+                <li class="music-cart-item" data-cart-key="{{ item.key|default:item.slug }}">
                     <img src="{{ item.art_url }}" alt="{{ item.art_alt|default:item.title }}" />
                     <div class="music-cart-item-copy">
                         <strong>{{ item.title }}</strong>
@@ -35,16 +35,18 @@
         </ul>
 
         <footer class="music-cart-footer">
-            <div>
-                <p class="music-cart-total-label">Subtotal</p>
-                <strong class="music-cart-total-value" data-cart-subtotal>{{ cart_summary.subtotal_display }}</strong>
+            <div class="music-cart-totals">
+                <div class="music-cart-total-row">
+                    <p class="music-cart-total-label">Subtotal</p>
+                    <strong class="music-cart-total-value" data-cart-subtotal>{{ cart_summary.subtotal_display }}</strong>
+                </div>
+                <div class="music-cart-total-row">
+                    <p class="music-cart-total-label">Total</p>
+                    <strong class="music-cart-total-value" data-cart-total>{{ cart_summary.total_display }}</strong>
+                </div>
             </div>
             <div class="music-cart-actions">
-                <a href="{{ cart_summary.account_url }}" class="music-cart-text-link">Account</a>
-                <p class="music-cart-ownership-note{% if not cart_summary.has_owned_items %} is-hidden{% endif %}" data-cart-ownership-note>
-                    {{ cart_summary.ownership_message }}
-                </p>
-                <a href="{{ cart_summary.checkout_url }}" class="button primary music-cart-checkout music-accent-button{% if cart_summary.is_empty or cart_summary.has_owned_items %} is-disabled{% endif %}{% if cart_summary.has_owned_items %} is-hidden{% endif %}" data-cart-checkout>Checkout</a>
+                <a href="{{ cart_summary.checkout_url }}" class="button primary music-cart-checkout music-accent-button{% if cart_summary.is_empty %} is-disabled{% endif %}" data-cart-checkout>Checkout</a>
             </div>
         </footer>
     </section>

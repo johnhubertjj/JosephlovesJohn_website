@@ -42,8 +42,8 @@ This is the project-specific launch checklist for the main site, shop, checkout,
 - [ ] Test a canceled payment
 - [ ] Order appears in admin
 - [ ] Order is marked paid only after Stripe confirmation
-- [ ] Guest success page works after payment
-- [ ] Logged-in customer account shows previous orders
+- [ ] Guest success page works after payment with no account or activation step
+- [ ] Stripe customer email is saved to the order after payment
 
 ## 6. Downloads
 
@@ -53,14 +53,12 @@ This is the project-specific launch checklist for the main site, shop, checkout,
 - [ ] Guest download access expires back to the intended rules after the recent session is gone
 - [ ] Private download storage is configured correctly if using R2
 
-## 7. Customer Emails and Accounts
+## 7. Customer Emails
 
 - [ ] Confirmation email sends after payment
 - [ ] Confirmation email uses the correct from-address
 - [ ] Email links use the real production domain
-- [ ] Register flow works
-- [ ] Login flow works
-- [ ] Forgot-password flow works end to end
+- [ ] Signed download links work without an account or login
 
 ## 8. Stripe
 

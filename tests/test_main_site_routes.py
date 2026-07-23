@@ -12,6 +12,7 @@ pytestmark = [pytest.mark.django_db, pytest.mark.smoke]
         ("main_site:main", "", "Welcome to the main site."),
         ("main_site:intro", "intro", "kept up to date"),
         ("main_site:music", "music", "Dark and Light - Artist Version"),
+        ("main_site:merch", "merch", "Buddlea Unisex Sweatshirt"),
         ("main_site:art", "art", "Gig Photos"),
         ("main_site:contact", "contact", "Send Message"),
     ],
@@ -48,7 +49,21 @@ def test_music_route_structured_data_points_to_track_pages(client) -> None:
     assert response.status_code == 200
     assert "http://127.0.0.1:8000/music/dark-and-light/" in body
     assert "http://127.0.0.1:8000/music/dark-and-light-instrumental/" in body
+    assert "http://127.0.0.1:8000/music/vidar/" in body
     assert "http://127.0.0.1:8000/music/#dark-and-light-artist-version" not in body
+
+
+def test_music_route_renders_vidar_as_the_latest_release(client) -> None:
+    """Vidar should appear first with its artwork, preview, and purchase control."""
+    response = client.get(reverse("main_site:music"))
+    body = response.content.decode()
+
+    assert response.status_code == 200
+    assert body.index("Vidar") < body.index("Dark and Light - Artist Version")
+    assert "/static/images/album_art/vidar-cover.webp" in body
+    assert "/static/audio/vidar-main-mix-ams-master-2026.mp3" in body
+    assert 'href="/music/vidar/"' in body
+    assert 'data-cart-item-slug="vidar"' in body
 
 
 def test_music_track_route_renders_clean_service_link_page(client) -> None:
@@ -171,7 +186,7 @@ def test_unknown_music_track_route_404s(client) -> None:
         ("main_site:privacy", "Privacy Policy"),
         ("main_site:cookies", "Cookies Policy"),
         ("main_site:terms", "Terms of Sale"),
-        ("main_site:refunds", "Refunds and Digital Downloads"),
+        ("main_site:refunds", "Refunds, Downloads, and Merch"),
     ],
 )
 def test_legal_routes_render(client, route_name: str, expected_text: str) -> None:
@@ -180,6 +195,18 @@ def test_legal_routes_render(client, route_name: str, expected_text: str) -> Non
 
     assert response.status_code == 200
     assert expected_text in response.content.decode()
+
+
+def test_merch_legal_copy_describes_fourthwall_handoff(client) -> None:
+    """Legal pages should identify Fourthwall as the hosted merch checkout and support route."""
+    terms_body = client.get(reverse("main_site:terms")).content.decode()
+    privacy_body = client.get(reverse("main_site:privacy")).content.decode()
+    refunds_body = client.get(reverse("main_site:refunds")).content.decode()
+
+    assert "Merch orders use Fourthwall-hosted checkout" in terms_body
+    assert "Merch links open a Fourthwall-hosted storefront" in privacy_body
+    assert "Fourthwall order-support process" in refunds_body
+    assert "does not limit any consumer rights" in refunds_body
 
 
 def test_legal_routes_use_empty_cart_summary_context(client) -> None:

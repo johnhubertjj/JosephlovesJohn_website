@@ -20,4 +20,17 @@ It can also back admin-uploaded public media files by setting:
 - `MEDIA_FILES_BASE_URL`
 - `MEDIA_FILES_KEY_PREFIX`
 
+## Vidar release
+
+Upload the Vidar assets with these object keys:
+
+- Public assets bucket: `images/album_art/vidar-cover.webp`
+- Private preview bucket: `audio/vidar-main-mix-ams-master-2026.mp3`
+- Private downloads bucket: `audio/vidar-main-mix-ams-master-2026.mp3`
+
+The preview and download use the same base object key. Upload the MP3 to both
+buckets when previews and downloads are stored in separate R2 buckets. If
+`PRIVATE_PREVIEWS_KEY_PREFIX` or `PRIVATE_DOWNLOADS_KEY_PREFIX` is configured,
+prepend the relevant prefix to the MP3 object key.
+
 See [README.md](/Users/johnjoseph/PycharmProjects/JosephlovesJohn_website/README.md) for the higher-level storage overview.

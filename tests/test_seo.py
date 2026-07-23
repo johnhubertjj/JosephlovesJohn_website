@@ -26,6 +26,7 @@ def test_sitemap_lists_public_pages(client) -> None:
     assert response.status_code == 200
     assert response["Content-Type"].startswith("application/xml")
     assert "http://testserver/music/" in body
+    assert "http://testserver/music/vidar/" in body
     assert "http://testserver/music/dark-and-light/" in body
     assert "http://testserver/music/dark-and-light-instrumental/" in body
     assert "http://testserver/art/" in body
