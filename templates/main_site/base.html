@@ -5,7 +5,7 @@
     <title>{% block title %}JosephlovesJohn{% endblock %}</title>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no" />
-    <meta name="facebook-domain-verification" content="pzr1yd4eirrzddgqm1m947kexi45p3s" />
+    <meta name="facebook-domain-verification" content="pzr1yd4eirrzdgqm1m947kexi45p3s" />
     <meta name="description" content="{% block meta_description %}{{ seo.description|default:'Independent music, artwork, and direct-download releases from JosephlovesJohn.' }}{% endblock %}" />
     <meta name="robots" content="{% block meta_robots %}{{ seo.robots|default:'index,follow' }}{% endblock %}" />
     {% if seo.canonical_url %}<link rel="canonical" href="{% block canonical_url %}{{ seo.canonical_url }}{% endblock %}" />{% endif %}
@@ -41,6 +41,17 @@
     class="{% block body_class %}is-preload{% endblock %}"
     data-analytics-enabled="{% if analytics.plausible_enabled %}true{% else %}false{% endif %}"
 >
+<script>
+    (function () {
+        var revealPage = function () {
+            document.body.classList.remove("is-preload");
+        };
+
+        document.addEventListener("DOMContentLoaded", revealPage, { once: true });
+        window.addEventListener("pageshow", revealPage);
+        window.setTimeout(revealPage, 1500);
+    })();
+</script>
 {% block content %}{% endblock %}
 
 {% include 'includes/cookie_banner.html' %}
