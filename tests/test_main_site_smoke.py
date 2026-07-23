@@ -72,7 +72,7 @@ def test_homepage_renders_facebook_domain_verification_in_head(client) -> None:
     head = body.split("</head>", maxsplit=1)[0]
     verification_tag = (
         '<meta name="facebook-domain-verification" '
-        'content="pzr1yd4eirrzddgqm1m947kexi45p3s" />'
+        'content="pzr1yd4eirrzdgqm1m947kexi45p3s" />'
     )
 
     assert response.status_code == 200

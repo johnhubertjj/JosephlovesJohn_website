@@ -66,6 +66,22 @@ def test_intro_route_sets_hash_and_activates_intro_article(browser_page, live_se
     assert browser_page.locator("[data-cookie-accept-all]").is_visible()
 
 
+def test_homepage_reveals_shell_after_external_navigation_when_main_script_fails(
+    browser_page,
+    live_server,
+) -> None:
+    """A transient script failure must not leave Safari's externally opened homepage blank."""
+    destination = _route_url(live_server, "main_site:main")
+    browser_page.route("**/static/assets/js/main.js*", lambda route: route.abort())
+    browser_page.set_content(f'<a id="external-link" href="{destination}">Open site</a>')
+
+    with browser_page.expect_navigation(wait_until="domcontentloaded"):
+        browser_page.locator("#external-link").click()
+
+    browser_page.wait_for_function("!document.body.classList.contains('is-preload')")
+    assert browser_page.locator("#header").is_visible()
+
+
 def test_music_route_keeps_clean_url_without_appending_hash(browser_page, live_server) -> None:
     """The dedicated music route should not rewrite itself to include a trailing section hash."""
     browser_page.goto(_route_url(live_server, "main_site:music"), wait_until="load")
