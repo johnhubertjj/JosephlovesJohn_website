@@ -222,7 +222,8 @@ def test_webhook_first_browser_success_flow_sends_one_email_and_unlocks_success_
     browser_page.wait_for_load_state("load")
 
     assert browser_page.locator(".shop-inline-note").inner_text().strip() == (
-        "A download email has been sent to webhookbrowser@example.com."
+        "A confirmation email with time-limited download links has been sent to "
+        "webhookbrowser@example.com. No account or activation is required."
     )
     assert chosen_title.lower() in browser_page.locator(".shop-download-list").inner_text().lower()
     assert len(created_payloads) == 1

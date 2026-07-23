@@ -220,7 +220,7 @@ def test_music_purchase_path_reaches_checkout_and_cart_persists(browser_page, li
 
     assert browser_page.locator("h1").inner_text().strip().lower() == "secure checkout"
     assert first_title in browser_page.locator(".shop-order-item").first.inner_text()
-    assert browser_page.locator("[data-checkout-submit]").is_disabled()
+    assert browser_page.locator("[data-checkout-submit]").is_enabled()
 
     browser_page.goto(_route_url(live_server, "main_site:music"), wait_until="load")
     browser_page.wait_for_selector("article#music.active")
@@ -335,7 +335,8 @@ def test_paid_checkout_success_page_sends_email_and_allows_download_via_signed_l
 
     assert browser_page.locator("h1").inner_text().strip().lower() == "order confirmed"
     assert browser_page.locator(".shop-inline-note").inner_text().strip() == (
-        "A download email has been sent to browserbuyer@example.com."
+        "A confirmation email with time-limited download links has been sent to "
+        "browserbuyer@example.com. No account or activation is required."
     )
     assert chosen_title.lower() in browser_page.locator(".shop-download-list").inner_text().lower()
     assert browser_page.locator(".shop-download-list .button").first.is_visible()
