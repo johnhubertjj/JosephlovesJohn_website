@@ -86,6 +86,9 @@ if [[ ! -x "$GUNICORN_BIN" ]]; then
     exit 1
 fi
 
+# Share a temporary key across collection and workers without using production credentials.
+BENCH_SECRET_KEY="$("$PYTHON_BIN" -c 'import secrets; print(secrets.token_urlsafe(64))')"
+
 if [[ "$MODE" != "baseline" && "$MODE" != "scaling" ]]; then
     echo "MODE must be 'baseline' or 'scaling'." >&2
     exit 1
@@ -162,7 +165,7 @@ start_server() {
         "DJANGO_SETTINGS_MODULE=$TEMP_SETTINGS_MODULE"
         "STATIC_ROOT=$static_root"
         "SITE_URL=http://127.0.0.1:$port"
-        "SECRET_KEY=bench-secret"
+        "SECRET_KEY=$BENCH_SECRET_KEY"
         "SITE_CONTENT_CACHE_TTL=0"
         "CART_SUMMARY_CACHE_TTL=0"
     )
@@ -176,7 +179,7 @@ start_server() {
             "DJANGO_SETTINGS_MODULE=$TEMP_SETTINGS_MODULE"
             "STATIC_ROOT=$static_root"
             "SITE_URL=http://127.0.0.1:$port"
-            "SECRET_KEY=bench-secret"
+            "SECRET_KEY=$BENCH_SECRET_KEY"
             "SITE_CONTENT_CACHE_TTL=300"
             "CART_SUMMARY_CACHE_TTL=60"
             "REDIS_URL=$redis_url"
@@ -529,7 +532,7 @@ collect_static() {
             "STATIC_ROOT=$static_root" \
             "DATABASE_URL=$database_url" \
             "SITE_URL=http://127.0.0.1" \
-            "SECRET_KEY=bench-secret" \
+            "SECRET_KEY=$BENCH_SECRET_KEY" \
             "$PYTHON_BIN" manage.py collectstatic --noinput --clear >/dev/null
     )
 }
