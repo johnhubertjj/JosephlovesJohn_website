@@ -8,7 +8,8 @@ permissions:
 
 jobs:
   real-stripe-browser:
-    runs-on: ubuntu-latest
+    # Playwright 1.58 supports Ubuntu 24.04; keep runner changes explicit.
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
 
     steps:

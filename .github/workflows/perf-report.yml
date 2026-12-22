@@ -6,7 +6,8 @@ on:
 
 jobs:
   perf-report:
-    runs-on: ubuntu-latest
+    # Playwright 1.58 supports Ubuntu 24.04; keep runner changes explicit.
+    runs-on: ubuntu-24.04
     services:
       postgres:
         image: postgres:16

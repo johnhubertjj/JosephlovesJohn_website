@@ -189,7 +189,8 @@ jobs:
 
   browser-tests:
     if: github.event_name != 'schedule'
-    runs-on: ubuntu-latest
+    # Playwright 1.58 supports Ubuntu 24.04; keep runner changes explicit.
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
