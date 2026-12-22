@@ -80,11 +80,17 @@ Use the database's **Internal Database URL** as `DATABASE_URL`.
 
 Set these on the Render web service.
 
+Render defaults to `DEBUG=false` and refuses to start with debug enabled. Whenever
+debug is disabled, startup requires a `SECRET_KEY` of at least 50 characters with
+at least five distinct characters and no `django-insecure-` prefix. Use Render's
+generated secret value; the example below is a placeholder, not a usable key.
+Local development retains debug mode by default.
+
 ### Core Django/runtime
 
 ```env
 DEBUG=false
-SECRET_KEY=replace-with-a-long-random-secret
+SECRET_KEY=replace-with-a-random-secret-of-at-least-50-characters
 PYTHON_VERSION=3.14.3
 UV_VERSION=0.7.12
 DATABASE_URL=postgresql://...

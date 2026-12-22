@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 
 import dj_database_url
+from django.core.exceptions import ImproperlyConfigured
 
 from josephlovesjohn_site.sentry import setup_sentry_from_env
 
@@ -81,8 +82,17 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 DOTENV_PATH = Path(os.environ.get("DOTENV_PATH", BASE_DIR / ".env"))
 _load_dotenv(DOTENV_PATH)
 
-DEBUG = _env_bool("DEBUG", default=True)
-SECRET_KEY = os.environ.get("SECRET_KEY", "django-insecure-change-me")
+IS_RENDER = _env_bool("RENDER") or bool(os.environ.get("RENDER_EXTERNAL_HOSTNAME"))
+DEBUG = _env_bool("DEBUG", default=not IS_RENDER)
+SECRET_KEY = os.environ.get("SECRET_KEY", "")
+if IS_RENDER and DEBUG:
+    raise ImproperlyConfigured("DEBUG must be false on Render.")
+if not DEBUG and (
+    len(SECRET_KEY) < 50 or len(set(SECRET_KEY)) < 5 or SECRET_KEY.startswith("django-insecure-")
+):
+    raise ImproperlyConfigured("Production requires a strong SECRET_KEY with at least 50 characters.")
+if DEBUG and not SECRET_KEY:
+    SECRET_KEY = "django-insecure-change-me"
 ALLOWED_HOSTS = _env_list("ALLOWED_HOSTS", default=["localhost", "127.0.0.1"] if DEBUG else [])
 CSRF_TRUSTED_ORIGINS = _env_list("CSRF_TRUSTED_ORIGINS")
 RENDER_EXTERNAL_HOSTNAME = os.environ.get("RENDER_EXTERNAL_HOSTNAME", "").strip()

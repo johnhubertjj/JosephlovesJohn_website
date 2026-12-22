@@ -107,7 +107,7 @@ jobs:
           SECRET_KEY: "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
           ALLOWED_HOSTS: "example.com"
           SECURE_HSTS_PRELOAD: "true"
-        run: uv run python manage.py check --deploy
+        run: uv run python manage.py check --deploy --fail-level WARNING
 
       - name: Run collectstatic
         env:
@@ -219,7 +219,6 @@ jobs:
         run: uv run pytest -q --run-browser --browser-engine ${{ matrix.browser-engine }} -m browser
 
   dependency-audit:
-    if: github.event_name == 'schedule'
     runs-on: ubuntu-latest
 
     steps:

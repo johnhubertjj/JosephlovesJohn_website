@@ -1,6 +1,9 @@
 """Tests for environment-driven Django settings helpers."""
 
 import importlib
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -8,6 +11,43 @@ from josephlovesjohn_site import settings
 from josephlovesjohn_site.storage import S3CompatibleMediaStorage
 
 pytestmark = pytest.mark.smoke
+
+
+@pytest.mark.parametrize(
+    ("environment", "expected_error"),
+    [
+        ({"DEBUG": "false"}, "Production requires a strong SECRET_KEY"),
+        ({"DEBUG": "false", "SECRET_KEY": "short"}, "Production requires a strong SECRET_KEY"),
+        ({"DEBUG": "false", "SECRET_KEY": "a" * 60}, "Production requires a strong SECRET_KEY"),
+        (
+            {"DEBUG": "false", "SECRET_KEY": "django-insecure-" + "abcdef0123456789" * 4},
+            "Production requires a strong SECRET_KEY",
+        ),
+        ({"RENDER": "true", "DEBUG": "true"}, "DEBUG must be false on Render"),
+        ({"RENDER": "true"}, "Production requires a strong SECRET_KEY"),
+        ({}, ""),
+        (
+            {"RENDER": "true", "SECRET_KEY": "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"},
+            "",
+        ),
+    ],
+)
+def test_startup_security_guards(environment: dict[str, str], expected_error: str, tmp_path: Path) -> None:
+    """Validate production startup in isolation from local dotenv and Django state."""
+    env = {key: value for key, value in os.environ.items() if key not in {
+        "DEBUG", "SECRET_KEY", "RENDER", "RENDER_EXTERNAL_HOSTNAME", "RENDER_EXTERNAL_URL",
+    }}
+    env.update(environment)
+    env["DOTENV_PATH"] = str(tmp_path / "missing.env")
+    result = subprocess.run(
+        [sys.executable, "-c", "import josephlovesjohn_site.settings"],
+        env=env, capture_output=True, text=True, check=False,
+    )
+    if expected_error:
+        assert result.returncode != 0
+        assert expected_error in result.stderr
+    else:
+        assert result.returncode == 0, result.stderr
 
 
 def test_env_bool_parses_truthy_and_falsy_values(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -142,7 +182,8 @@ def test_settings_load_dotenv_values_when_present(
     """Local .env values should be loaded when the shell does not provide them."""
     dotenv_path = tmp_path / ".env"
     dotenv_path.write_text(
-        "DEBUG=false\nSECRET_KEY=from-dotenv\nALLOWED_HOSTS=example.com,www.example.com\n",
+        "DEBUG=false\nSECRET_KEY=0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ\n"
+        "ALLOWED_HOSTS=example.com,www.example.com\n",
         encoding="utf-8",
     )
 
@@ -154,7 +195,7 @@ def test_settings_load_dotenv_values_when_present(
     reloaded = importlib.reload(settings)
     try:
         assert reloaded.DEBUG is False
-        assert reloaded.SECRET_KEY == "from-dotenv"
+        assert reloaded.SECRET_KEY == "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
         assert reloaded.ALLOWED_HOSTS == ["example.com", "www.example.com"]
     finally:
         monkeypatch.delenv("DOTENV_PATH", raising=False)
@@ -264,6 +305,7 @@ def test_render_preview_defaults_site_url_hosts_and_csrf(monkeypatch: pytest.Mon
     monkeypatch.delenv("ALLOWED_HOSTS", raising=False)
     monkeypatch.delenv("CSRF_TRUSTED_ORIGINS", raising=False)
     monkeypatch.setenv("DEBUG", "false")
+    monkeypatch.setenv("SECRET_KEY", "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ")
     monkeypatch.setenv("RENDER_EXTERNAL_HOSTNAME", "josephlovesjohn-website-pr-16.onrender.com")
     monkeypatch.setenv("RENDER_EXTERNAL_URL", "https://josephlovesjohn-website-pr-16.onrender.com/")
     monkeypatch.setenv("DOTENV_PATH", str(Path(__file__).parent / "missing.env"))
@@ -283,6 +325,8 @@ def test_render_preview_defaults_site_url_hosts_and_csrf(monkeypatch: pytest.Mon
 
 def test_explicit_site_url_wins_over_render_external_url(monkeypatch: pytest.MonkeyPatch) -> None:
     """An explicit canonical domain should override Render's ephemeral preview URL."""
+    monkeypatch.setenv("DEBUG", "false")
+    monkeypatch.setenv("SECRET_KEY", "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ")
     monkeypatch.setenv("SITE_URL", "https://josephlovesjohn.com/")
     monkeypatch.setenv("RENDER_EXTERNAL_HOSTNAME", "josephlovesjohn-website-pr-16.onrender.com")
     monkeypatch.setenv("RENDER_EXTERNAL_URL", "https://josephlovesjohn-website-pr-16.onrender.com/")
@@ -295,6 +339,7 @@ def test_explicit_site_url_wins_over_render_external_url(monkeypatch: pytest.Mon
         assert "https://josephlovesjohn-website-pr-16.onrender.com" in reloaded.CSRF_TRUSTED_ORIGINS
     finally:
         monkeypatch.delenv("SITE_URL", raising=False)
+        monkeypatch.delenv("DEBUG", raising=False)
         monkeypatch.delenv("RENDER_EXTERNAL_HOSTNAME", raising=False)
         monkeypatch.delenv("RENDER_EXTERNAL_URL", raising=False)
         monkeypatch.delenv("DOTENV_PATH", raising=False)
